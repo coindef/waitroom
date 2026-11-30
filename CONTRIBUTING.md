@@ -38,7 +38,7 @@ claude plugin validate ./wait-chore
 claude plugin test     ./wait-chore           # 48 tests
 
 claude plugin validate ./waitroom
-claude plugin test     ./waitroom             # 26 tests
+claude plugin test     ./waitroom             # 39 tests
 ```
 
 Neither of those runs a real type checker, so also run `tsc` from each mod's

@@ -7,7 +7,12 @@
 export type InstalledRoom = {
   name: string
   version: string | undefined
+  /** Where the engine unpacked this room, when the list says. */
+  installPath?: string | undefined
 }
+
+/** The bundle's own name. It installs rooms and is not counted as one. */
+export const BUNDLE_NAME = 'waitroom'
 
 /** The reply when `/waitroom` is run with anything other than `doctor`. */
 export const USAGE = 'usage: /waitroom doctor'
@@ -51,7 +56,11 @@ export const parseVersion = (text: string): [number, number, number] | undefined
   return [major, minor, patch]
 }
 
-/** Whether `version` is at least `min`, both read as dotted numeric versions. */
+/**
+ * Whether `version` is at least `min`, both read as dotted numeric versions.
+ * False when either does not parse; a caller that must not skip a check on
+ * an unknown version tests `parseVersion` first, as `stackCheckApplies` does.
+ */
 export const isAtLeast = (version: string, min: string): boolean => {
   const left = parseVersion(version)
   const right = parseVersion(min)
@@ -62,6 +71,26 @@ export const isAtLeast = (version: string, min: string): boolean => {
   return left[2] >= right[2]
 }
 
+/**
+ * Whether the status-row check runs on this Claude Code version: on
+ * STACK_CLASH_SINCE and later, and also on a version that does not parse,
+ * since an unknown build may be a newer one.
+ */
+export const stackCheckApplies = (claudeVersion: string): boolean =>
+  parseVersion(claudeVersion) === undefined || isAtLeast(claudeVersion, STACK_CLASH_SINCE)
+
+/**
+ * The version to compare against STACK_CLASH_SINCE: the release base when it
+ * parses, else the full version when that does, else the label as printed.
+ */
+export const comparableClaudeVersion = (session: { version: string; base?: string }): string => {
+  for (const candidate of [session.base, session.version]) {
+    if (candidate !== undefined && parseVersion(candidate) !== undefined) return candidate
+  }
+
+  return displayClaudeVersion(session)
+}
+
 /** The release label the healthy line should print. */
 export const displayClaudeVersion = (session: { version: string; base?: string }): string => {
   if (session.base !== undefined && session.base.length > 0) return session.base
@@ -70,9 +99,9 @@ export const displayClaudeVersion = (session: { version: string; base?: string }
 }
 
 /**
- * Installed Waitroom-marketplace plugins from an `installed_plugins.json`
- * body. Other marketplaces are ignored. A body that is not that file is
- * `'invalid'`.
+ * Installed Waitroom-marketplace rooms from an `installed_plugins.json`
+ * body. Other marketplaces and the `waitroom` bundle itself are left out.
+ * A body that is not that file is `'invalid'`.
  */
 export const parseInstalledRooms = (text: string): InstalledRoom[] | 'invalid' => {
   let data: unknown
@@ -87,8 +116,12 @@ export const parseInstalledRooms = (text: string): InstalledRoom[] | 'invalid' =
   const rooms: InstalledRoom[] = []
   for (const [key, entries] of Object.entries(plugins)) {
     const name = nameFromWaitroomKey(key)
-    if (name === undefined) continue
-    rooms.push({ name, version: versionFromEntries(entries) })
+    if (name === undefined || name === BUNDLE_NAME) continue
+    rooms.push({
+      name,
+      version: stringFromEntries(entries, 'version'),
+      installPath: stringFromEntries(entries, 'installPath'),
+    })
   }
 
   return rooms
@@ -103,23 +136,51 @@ const nameFromWaitroomKey = (key: string): string | undefined => {
   return name.length > 0 ? name : undefined
 }
 
-const versionFromEntries = (entries: unknown): string | undefined => {
+const stringFromEntries = (entries: unknown, field: 'version' | 'installPath'): string | undefined => {
   if (!Array.isArray(entries) || entries.length === 0) return undefined
-  const first = entries[0]
+  const first: unknown = entries[0]
   if (typeof first !== 'object' || first === null) return undefined
-  const version = (first as { version?: unknown }).version
+  const value = (first as Record<string, unknown>)[field]
 
-  return typeof version === 'string' && version.length > 0 ? version : undefined
+  return typeof value === 'string' && value.length > 0 ? value : undefined
 }
+
+/**
+ * The rooms the engine loads by `enabledPlugins` (the merged settings
+ * value): those set to `true`. A room left out of it, or set to anything
+ * else, does not load. `'unreadable'` (the settings read failed) keeps
+ * every room, so a failed read does not hide what is installed.
+ */
+export const enabledRooms = (
+  rooms: readonly InstalledRoom[],
+  enabledPlugins: unknown,
+): InstalledRoom[] => {
+  if (enabledPlugins === 'unreadable') return [...rooms]
+  if (typeof enabledPlugins !== 'object' || enabledPlugins === null || Array.isArray(enabledPlugins)) {
+    return []
+  }
+  const flags = enabledPlugins as Record<string, unknown>
+
+  return rooms.filter(room => flags[`${room.name}@waitroom`] === true)
+}
+
+/** The install folders of these rooms, for the caller to check on disk. */
+export const installPathsOf = (rooms: readonly InstalledRoom[]): string[] =>
+  rooms.flatMap(room => (room.installPath !== undefined ? [room.installPath] : []))
 
 /**
  * The lines `/waitroom doctor` should print: one healthy line, or one ⚠️
  * line per outdated yield room, each with a copyable update command that
  * this function does not run.
  */
-export const doctorLines = (input: { rooms: InstalledRoom[]; claudeVersion: string }): string[] => {
+export const doctorLines = (input: {
+  rooms: InstalledRoom[]
+  claudeVersion: string
+  /** Compared against STACK_CLASH_SINCE in place of `claudeVersion`. */
+  compareVersion?: string
+}): string[] => {
   const problems: string[] = []
-  if (isAtLeast(input.claudeVersion, STACK_CLASH_SINCE)) {
+  if (stackCheckApplies(input.compareVersion ?? input.claudeVersion)) {
     const byName = new Map(input.rooms.map(room => [room.name, room]))
     for (const name of STACK_ORDER) {
       const room = byName.get(name)
@@ -143,6 +204,12 @@ export const INSTALL_LIST_UNREADABLE =
 
 /** Printed when `$.session.version` cannot be read. */
 export const VERSION_UNREADABLE = "couldn't read the Claude Code version · try /waitroom doctor again"
+
+/**
+ * How long the installed-plugins read may take before the doctor gives up
+ * with INSTALL_LIST_UNREADABLE. A regular file under 4 MiB reads far faster.
+ */
+export const INSTALL_READ_TIMEOUT_MS = 2000
 
 const trimSlash = (path: string): string => path.replace(/[/\\]+$/, '')
 
@@ -174,17 +241,24 @@ export const installedPluginsPath = (env: {
 
 /**
  * The full `/waitroom doctor` reply: the healthy line, the ⚠️ lines, or
- * one fallback when a read failed.
+ * one fallback when a read failed. Only rooms the engine loads count: set
+ * to `true` in `enabledPlugins`, and with their install folder still on
+ * disk (`missingInstallPaths` lists the ones that are not).
  */
 export const doctorReport = (
   installText: string | 'missing' | 'unreadable',
   session: { version: string; base?: string } | 'unreadable',
+  loaded: { enabledPlugins: unknown; missingInstallPaths?: ReadonlySet<string> },
 ): string => {
   if (session === 'unreadable') return VERSION_UNREADABLE
   const claudeVersion = displayClaudeVersion(session)
   if (installText === 'missing' || installText === 'unreadable') return INSTALL_LIST_UNREADABLE
-  const rooms = parseInstalledRooms(installText)
-  if (rooms === 'invalid') return INSTALL_LIST_UNREADABLE
+  const installed = parseInstalledRooms(installText)
+  if (installed === 'invalid') return INSTALL_LIST_UNREADABLE
+  const missing = loaded.missingInstallPaths ?? new Set<string>()
+  const rooms = enabledRooms(installed, loaded.enabledPlugins).filter(
+    room => room.installPath === undefined || !missing.has(room.installPath),
+  )
 
-  return doctorLines({ rooms, claudeVersion }).join('\n')
+  return doctorLines({ rooms, claudeVersion, compareVersion: comparableClaudeVersion(session) }).join('\n')
 }

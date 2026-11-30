@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+### waitroom 0.1.4
+
+- **`/waitroom doctor` counts only the rooms that load.** A full install now reads `all 11 rooms ok`. The `waitroom` bundle itself is no longer counted as a room. A room turned off in `enabledPlugins`, or left out of it, is not counted or flagged. Neither is a room whose install folder is gone. If the settings can't be read, every installed room counts.
+- **An unknown Claude Code version still gets the status-row check.** When the version doesn't parse as `x.y.z`, the doctor checks the rooms as it does on 2.1.323 and later, so an old room is still flagged.
+- **The doctor can't hang on the installed-plugins list.** It reads that path only when it is a regular file, so a FIFO there gets the "couldn't read" line. A read that takes longer than 2 seconds gets the same line.
+
 ### waitroom 0.1.3
 
-- **`/waitroom doctor` checks that the installed rooms look healthy.** When they do, it prints one line, such as `all 12 rooms ok · claude 2.1.319`, with the real room count and the Claude Code version it detected. On Claude Code 2.1.323 and later, a room that is too old for the status-row yield prints one line: what is wrong, then a command you can copy to update that plugin. The command is not run for you. The check does not write the store or anything under the Claude configuration directory.
+- **`/waitroom doctor` checks that the installed rooms look healthy.** When they do, it prints one line, such as `all 11 rooms ok · claude 2.1.319`, with the real room count and the Claude Code version it detected. On Claude Code 2.1.323 and later, a room that is too old for the status-row yield prints one line: what is wrong, then a command you can copy to update that plugin. The command is not run for you. The check does not write the store or anything under the Claude configuration directory.
 
 ### wait-chore 0.1.0
 
