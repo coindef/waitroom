@@ -35,6 +35,13 @@ clears and the file, line and age are one log line; a suggested
 `git branch -d` is another, and is never run. With no TODO and no merged
 branch, it sets no line.
 
+wait-word does not take that row either. While a main-loop turn runs, its
+status line says a five-letter word from the repo is ready, and each
+`/word <guess>` moves it to that guess with one mark per letter. `/word` runs
+at once, mid-turn. When the turn ends, the line clears, and an unsolved word
+is one log line with the file and line it came from. When the repo gives no
+word, it sets no line.
+
 ## The idea
 
 The cost of waiting on a coding agent is not boredom, it is context collapse. A

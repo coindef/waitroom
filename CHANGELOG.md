@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### wait-word 0.1.0
+
+- **Guess a five-letter word from your own repo while Claude works.** A new optional room. Each main-loop turn picks one word split out of identifiers in up to 60 tracked files, chosen by the turn's id. `/word <guess>` runs mid-turn and marks each letter as in the right spot, elsewhere in the word, or not in it. You get six tries. If the turn ends unsolved, one log line names the word and the file and line it came from. Vendor, build and generated files, lockfiles, `.env` files, lines wait-secret would flag as a key, and hash-like strings give no words. A word has to show up twice and come out of a longer identifier at least once. It reads with `git ls-files` and `git grep`, writes nothing, and makes no network call. There is no dictionary, so any five letters count as a guess.
+
 ### waitroom 0.1.4
 
 - **`/waitroom doctor` counts only the rooms that load.** A full install now reads `all 11 rooms ok`. The `waitroom` bundle itself is no longer counted as a room. A room turned off in `enabledPlugins`, or left out of it, is not counted or flagged. Neither is a room whose install folder is gone. If the settings can't be read, every installed room counts.

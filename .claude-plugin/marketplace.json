@@ -69,6 +69,11 @@
       "name": "wait-chore",
       "source": "./wait-chore",
       "description": "While Claude works, the status line shows the oldest TODO or FIXME in your repo, and the name of a local branch already merged into the default branch. After the turn it logs the file, line and age, and suggests git branch -d without running it. Optional."
+    },
+    {
+      "name": "wait-word",
+      "source": "./wait-word",
+      "description": "Guess a five-letter word split out of the identifiers in your own repo, while Claude works: six tries with /word, each letter marked. Read-only and offline. Skips vendor and generated files, and anything that looks like a key. Optional."
     }
   ],
   "renames": {

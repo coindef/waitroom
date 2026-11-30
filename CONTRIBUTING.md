@@ -37,6 +37,11 @@ claude plugin test     ./wait-focus           # 48 tests
 claude plugin validate ./wait-chore
 claude plugin test     ./wait-chore           # 48 tests
 
+claude plugin validate ./wait-word
+claude plugin test     ./wait-word            # 36 tests
+node wait-word/tests/same-rules.mjs
+node --experimental-strip-types wait-word/tests/real-git.mjs
+
 claude plugin validate ./waitroom
 claude plugin test     ./waitroom             # 39 tests
 ```
@@ -69,7 +74,7 @@ claude plugin marketplace add .     # then /plugin install <mod>@waitroom
 Each mod keeps the logic that needs no engine in one plain module
 (`hooks/bet.ts`, `hooks/ship.ts`, `hooks/breathe.ts`,
 `hooks/ping.ts`, `hooks/secret.ts`, `hooks/notify.ts`,
-`hooks/anchor.ts`, `hooks/cards.ts`, `hooks/focus.ts`, `hooks/chore.ts`, `hooks/tip.ts`, `hooks/doctor.ts`) so it
+`hooks/anchor.ts`, `hooks/cards.ts`, `hooks/focus.ts`, `hooks/chore.ts`, `hooks/word.ts`, `hooks/tip.ts`, `hooks/doctor.ts`) so it
 can be tested directly, with the hooks module beside it and a
 `types/index.d.ts` state contract that `claude plugin validate` holds it to.
 Each mod's own `tests/flow.test.*` or `tests/band.test.tsx` drives the real
@@ -136,6 +141,7 @@ wait-anchor/                  a note for when you come back · separate install
 wait-cards/                   one flashcard per wait · separate install
 wait-focus/                   touched or not, for up to three paths · separate install
 wait-chore/                   oldest TODO per wait, and a merged-branch suggestion · separate install
+wait-word/                    a five-letter word from your repo to guess per wait · separate install
 wait-review-opencode/         unpublished OpenCode prototype
 bet-on-your-agent-opencode/   unpublished OpenCode prototype
 ```
