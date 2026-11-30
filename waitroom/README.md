@@ -22,13 +22,35 @@ At the prompt, run:
 /waitroom doctor
 ```
 
-When the installed rooms look healthy, it prints one line, with the real room count and the Claude Code version, for example:
+When the installed rooms look healthy, it prints one line, with the room count and the Claude Code version, for example:
 
 ```
-all 12 rooms ok · claude 2.1.319
+all 11 rooms ok · claude 2.1.319
 ```
 
-On Claude Code 2.1.323 and later, a room older than the status-row yield prints one line: what is wrong, then a command you can copy to update that plugin. The command is not run for you. Earlier Claude Code builds do not flag that.
+That is a full install. The count leaves out the `waitroom` bundle itself, any room turned off or missing in `enabledPlugins`, and any room whose install folder is gone. If the settings can't be read, every installed room counts.
+
+On Claude Code 2.1.323 and later, a room older than the status-row yield prints one line: what is wrong, then a command you can copy to update that plugin. The command is not run for you. Earlier Claude Code builds do not flag that. If the Claude Code version doesn't parse as `x.y.z`, the check runs as it does on 2.1.323 and later.
+
+When a read fails, it prints one of these lines instead:
+
+```
+couldn't read the installed plugins list · try /waitroom doctor again
+```
+
+The list is missing, isn't a regular file (a FIFO, for example), isn't valid JSON, or took more than 2 seconds to read.
+
+```
+couldn't read the Claude Code version · try /waitroom doctor again
+```
+
+The session didn't report its version.
+
+`/waitroom` with anything other than `doctor` prints:
+
+```
+usage: /waitroom doctor
+```
 
 The check does not write the store or anything under the Claude configuration directory.
 

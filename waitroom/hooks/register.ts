@@ -2,8 +2,12 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import {
   doctorReport,
+  enabledRooms,
   INSTALL_LIST_UNREADABLE,
+  INSTALL_READ_TIMEOUT_MS,
   installedPluginsPath,
+  installPathsOf,
+  parseInstalledRooms,
   USAGE,
 } from './doctor'
 import { FIRST_SESSION_TIP, shouldShowTip, TIP_SHOWN_KEY } from './tip'
@@ -24,14 +28,69 @@ const readInstallText = async ($: EngineInterface): Promise<string | 'missing' |
   })
   if (path === undefined) return 'missing'
   try {
-    const text = await $.fs.read(path)
+    // Only a regular file is read: a FIFO or a device there would hold the
+    // read open. A stat a hook refuses falls through to the timed read.
+    const kind = await $.fs.stat(path).then(
+      stat => stat.kind,
+      (error: unknown) => (isMissing(error) ? 'missing' : undefined),
+    )
+    if (kind === 'missing') return 'missing'
+    if (kind !== undefined && kind !== 'file') return 'unreadable'
+    const text = await readWithTimeout($, path, INSTALL_READ_TIMEOUT_MS)
 
     return typeof text === 'string' ? text : 'unreadable'
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-
-    return message.includes('ENOENT') ? 'missing' : 'unreadable'
+    return isMissing(error) ? 'missing' : 'unreadable'
   }
+}
+
+const isMissing = (error: unknown): boolean =>
+  (error instanceof Error ? error.message : String(error)).includes('ENOENT')
+
+/**
+ * The file's text, or `'timeout'` once `ms` have passed. A refused sleep
+ * leaves the race to the read alone rather than failing it.
+ */
+const readWithTimeout = ($: EngineInterface, path: string, ms: number): Promise<unknown> =>
+  Promise.race([
+    $.fs.read(path),
+    $.clock.sleep(ms).then(
+      () => 'timeout' as const,
+      () => new Promise<never>(() => {}),
+    ),
+  ])
+
+/** The merged `enabledPlugins` value, or `'unreadable'`. */
+const readEnabledPlugins = async ($: EngineInterface): Promise<unknown> => {
+  try {
+    return await $.settings.read({ key: 'enabledPlugins' })
+  } catch {
+    return 'unreadable'
+  }
+}
+
+/**
+ * The install folders that are no longer a folder on disk: `fs.exists`
+ * says no, or `fs.stat` says it is something else. A check that fails
+ * leaves the room counted.
+ */
+const readMissingInstallPaths = async (
+  $: EngineInterface,
+  paths: readonly string[],
+): Promise<Set<string>> => {
+  const missing = new Set<string>()
+  for (const path of paths) {
+    const there = await $.fs.exists(path).catch(() => true)
+    const gone =
+      !there ||
+      (await $.fs.stat(path).then(
+        stat => stat.kind !== 'dir',
+        () => false,
+      ))
+    if (gone) missing.add(path)
+  }
+
+  return missing
 }
 
 const readClaudeVersion = async (
@@ -83,8 +142,10 @@ export const register: Register = on => {
 
   /**
    * `/waitroom doctor` answers here and does not start a turn. The text it
-   * returns is the reply. It only reads the installed-plugins list and the
-   * Claude Code version, and it never writes the store or a file.
+   * returns is the reply. It only reads the installed-plugins list, the
+   * merged `enabledPlugins` setting, whether each room's install folder is
+   * there, and the Claude Code version. It never writes the store, the
+   * settings or a file, and never runs the update command it prints.
    */
   on('command.run', { command: 'waitroom' }, async ($, e) => {
     const args = typeof e.args === 'string' ? e.args.trim() : ''
@@ -92,8 +153,13 @@ export const register: Register = on => {
     try {
       const installText = await readInstallText($)
       const session = await readClaudeVersion($)
+      const enabledPlugins = await readEnabledPlugins($)
+      const installed =
+        installText === 'missing' || installText === 'unreadable' ? 'invalid' : parseInstalledRooms(installText)
+      const paths = installed === 'invalid' ? [] : installPathsOf(enabledRooms(installed, enabledPlugins))
+      const missingInstallPaths = await readMissingInstallPaths($, paths)
 
-      return { text: doctorReport(installText, session) }
+      return { text: doctorReport(installText, session, { enabledPlugins, missingInstallPaths }) }
     } catch {
       return { text: INSTALL_LIST_UNREADABLE }
     }
