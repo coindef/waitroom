@@ -1,0 +1,136 @@
+/**
+ * Real git, outside `claude plugin test` (that runner cannot spawn a
+ * process). The hooks in hooks/register.ts run against temporary repos with
+ * the git on this machine, so the pick sees exactly what `git grep` prints.
+ *
+ * Covers what a test that feeds grep output by hand cannot: a file whose
+ * only generated marker is a `// DO NOT EDIT` line (no five-letter run) is
+ * still skipped, a marker past the first lines is not a header, and nothing
+ * in the repo is written.
+ *
+ * Run: node --experimental-strip-types wait-word/tests/real-git.mjs
+ */
+
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { register as hook } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+// Node needs a file extension on a TypeScript import; the hooks keep extensionless ones.
+hook(
+  `data:text/javascript,${encodeURIComponent(`
+export async function resolve(specifier, context, next) {
+  try { return await next(specifier, context) } catch (error) {
+    if (specifier.startsWith('.') && !/\\.(ts|mjs)$/.test(specifier)) return next(specifier + '.ts', context)
+    throw error
+  }
+}`)}`,
+  import.meta.url,
+)
+
+const { register } = await import('../hooks/register.ts')
+
+const ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 'Test',
+  GIT_AUTHOR_EMAIL: 'test@example.com',
+  GIT_COMMITTER_NAME: 'Test',
+  GIT_COMMITTER_EMAIL: 'test@example.com',
+}
+
+const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: ENV, stdio: ['ignore', 'pipe', 'pipe'] })
+
+const repo = files => {
+  const cwd = mkdtempSync(join(tmpdir(), 'wait-word-'))
+  git(cwd, ['init', '-q', '-b', 'main'])
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(cwd, dirname(path)), { recursive: true })
+    writeFileSync(join(cwd, path), text)
+  }
+  git(cwd, ['add', '-A'])
+  git(cwd, ['commit', '-q', '-m', 'init'])
+
+  return cwd
+}
+
+/** Every file under the repo, .git included, hashed: the same before and after means nothing was written. */
+const digest = cwd =>
+  createHash('sha256')
+    .update(execFileSync('bash', ['-c', 'find . -type f -print0 | sort -z | xargs -0 sha256sum'], { cwd, encoding: 'utf8' }))
+    .digest('hex')
+
+/** The hooks with a `$` whose process.run is real git in the repo, and the lines they show and log. */
+const play = async (root, turns) => {
+  const handlers = new Map()
+  const on = (name, ...rest) => {
+    handlers.set(name, rest.at(-1))
+
+    return { catch: () => undefined }
+  }
+  register(on, {})
+  const said = []
+  const logged = []
+  const ran = []
+  const $ = {
+    session: { root: async () => root },
+    command: { register: async () => undefined },
+    ui: { status: text => said.push(text), log: text => logged.push(text) },
+    process: {
+      run: async (argv, init) => {
+        ran.push(argv)
+        const out = spawnSync(argv[0], argv.slice(1), { cwd: init.cwd, encoding: 'utf8', timeout: init.timeoutMs, env: ENV })
+
+        return { exitCode: out.status ?? 1, stdout: out.stdout ?? '', isStdoutTruncated: false }
+      },
+    },
+  }
+  const next = e => e
+  await handlers.get('session.start')($, { cwd: root }, next)
+  for (const turnId of turns) {
+    await handlers.get('turn.start')($, { turnId }, next)
+    await handlers.get('turn.complete')($, { turnId, answer: 'done' }, async e => e)
+  }
+
+  return { said, logged, ran }
+}
+
+const TURNS = Array.from({ length: 12 }, (_, at) => `turn-${at}`)
+const WORDS = 'export const storeValue = 1\nexport function readStore() {}\n'
+let failed = 0
+
+const check = async (name, files, expected) => {
+  const root = repo(files)
+  try {
+    const before = digest(root)
+    const { logged, ran } = await play(root, TURNS)
+    const after = digest(root)
+    const got = [...new Set(logged)].sort()
+    const readOnly = ran.every(argv => ['rev-parse', 'ls-files', 'grep'].includes(argv[argv.indexOf('--literal-pathspecs') + 1]))
+    const pass = JSON.stringify(got) === JSON.stringify(expected) && before === after && readOnly
+    if (!pass) failed++
+    console.log(`${pass ? 'PASS' : 'FAIL'}\t${name}\n\tlogged: ${JSON.stringify(got)}\n\texpected: ${JSON.stringify(expected)}\n\twrites: ${before === after ? 0 : 'CHANGED'}\tgit read-only: ${readOnly}`)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+await check('a file whose only header is `// DO NOT EDIT` gives no word (CR repro)', { 'src/g.ts': `// DO NOT EDIT\n${WORDS}` }, [])
+await check(
+  'next to a DO NOT EDIT file, only the hand-written file gives the word',
+  { 'src/g.ts': `// DO NOT EDIT\n${WORDS}`, 'src/a.ts': 'const pixelGrid = 1\ndrawPixel()\n' },
+  ['the word was pixel · src/a.ts:1'],
+)
+await check('a lower-case `# do not edit` header is skipped too', { 'gen/g.py': `# do not edit\n${WORDS}` }, [])
+await check('`Code generated by protoc. DO NOT EDIT.` is skipped', { 'src/g.ts': `// Code generated by protoc. DO NOT EDIT.\n${WORDS}` }, [])
+await check('`@generated` is skipped', { 'src/g.ts': `/* @generated */\n${WORDS}` }, [])
+await check(
+  'DO NOT EDIT past the first five lines is not a header',
+  { 'src/a.ts': `\n\n\n\n\n// DO NOT EDIT\n${WORDS}` },
+  ['the word was store · src/a.ts:7'],
+)
+await check('a plain file still gives its word', { 'src/a.ts': WORDS }, ['the word was store · src/a.ts:1'])
+
+console.log(failed === 0 ? 'real git: all PASS' : `real git: ${failed} FAIL`)
+process.exit(failed === 0 ? 0 : 1)

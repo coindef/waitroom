@@ -4,6 +4,7 @@ import {
   alreadyLine,
   candidatesFrom,
   GIT_TIMEOUT_MS,
+  GREP_PATTERNS,
   guessLine,
   listedPaths,
   MAX_FILES,
@@ -40,7 +41,8 @@ const readWords = async ($: EngineInterface, root: string, seed: string): Promis
   if (listed === undefined || listed.exitCode !== 0) return undefined
   const files = sampleFiles(listedPaths(listed.stdout, listed.isStdoutTruncated === true), seed, MAX_FILES)
   if (files.length === 0) return []
-  const found = await runGit($, ['grep', '-z', '-n', '-I', '--no-color', '-E', '[A-Za-z]{5}', '--', ...files], root)
+  const patterns = GREP_PATTERNS.flatMap(pattern => ['-e', pattern])
+  const found = await runGit($, ['grep', '-z', '-n', '-I', '-i', '--no-color', '-E', ...patterns, '--', ...files], root)
   if (found === undefined || found.exitCode > 1) return undefined
   if (found.exitCode === 1) return []
 

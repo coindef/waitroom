@@ -92,10 +92,16 @@ const engineBottom = (on: On, git: Git = {}) => {
     if (cmd === 'ls-files') return git.listFail ? ran('', 128) : ran(Object.keys(files).map(path => `${path}\0`).join(''))
     if (cmd === 'grep') {
       if (git.grepFail) return ran('', 2)
-      const asked = args.slice(args.indexOf('--') + 1)
+      const end = args.indexOf('--')
+      const asked = args.slice(end + 1)
+      // The patterns git was asked for (each `-e`, or the one before `--`), as git would match them.
+      const given = args.slice(0, end).filter((_, at) => args[at - 1] === '-e')
+      const patterns = (given.length > 0 ? given : [args[end - 1] ?? '']).map(
+        pattern => new RegExp(pattern, args.includes('-i') ? 'i' : ''),
+      )
       const out = asked
         .flatMap(path => (files[path] ?? []).map((text, at) => ({ path, line: at + 1, text })))
-        .filter(row => /[A-Za-z]{5}/.test(row.text))
+        .filter(row => patterns.some(pattern => pattern.test(row.text)))
         .map(row => `${row.path}\0${row.line}\0${row.text}\n`)
         .join('')
 
@@ -248,6 +254,20 @@ test('a word only seen on a line that looks like a key is never the answer', asy
     await $.turn.complete(finish(`turn-${at}`))
   }
   expect(logged).toEqual(Array.from({ length: 8 }, () => 'the word was store · src/store.ts:1'))
+})
+
+test('a file whose only generated mark is a `// DO NOT EDIT` line gives no word', async ($, on) => {
+  const files = {
+    'src/g.ts': ['// DO NOT EDIT', 'export const storeValue = 1', 'export function readStore() {}'],
+    'src/a.ts': ['const pixelGrid = 1', 'drawPixel()'],
+  }
+  const { logged } = engineBottom(on, { files })
+  await start($)
+  for (let at = 0; at < 8; at++) {
+    await $.turn.start(begin(`turn-${at}`))
+    await $.turn.complete(finish(`turn-${at}`))
+  }
+  expect(logged).toEqual(Array.from({ length: 8 }, () => 'the word was pixel · src/a.ts:1'))
 })
 
 test('the next turn gets another word when the repo has one', async ($, on) => {

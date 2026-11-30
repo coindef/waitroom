@@ -90,8 +90,9 @@ The same turn id and the same files give the same word. The word from the last t
 
 ```sh
 claude plugin validate ./wait-word
-claude plugin test     ./wait-word   # 34 tests
+claude plugin test     ./wait-word   # 36 tests
 node wait-word/tests/same-rules.mjs
+node --experimental-strip-types wait-word/tests/real-git.mjs
 ```
 
-`hooks/word.ts` is the word list, the pick, the letter marks and the lines, with no engine. `hooks/secret-rules.ts` is wait-secret's key rules, copied as they are. `tests/same-rules.mjs` fails when that copy no longer matches `wait-secret/hooks/secret.ts`. `hooks/register.ts` is the hooks. `tests/flow.test.ts` is the engine run, with git answered by the test. `tests/load-shape.test.ts` checks that `$` is only passed to a top-level helper, which is the rule that kept a hooks module from loading on Claude Code 2.1.318.
+`hooks/word.ts` is the word list, the pick, the letter marks and the lines, with no engine. `hooks/secret-rules.ts` is wait-secret's key rules, copied as they are. `tests/same-rules.mjs` fails when that copy no longer matches `wait-secret/hooks/secret.ts`. `hooks/register.ts` is the hooks. `tests/flow.test.ts` is the engine run, with git answered by the test. `tests/real-git.mjs` runs the hooks against temporary repos with real git, so it covers what `git grep` actually lists, such as a header whose only mark is `// DO NOT EDIT`. `tests/load-shape.test.ts` checks that `$` is only passed to a top-level helper, which is the rule that kept a hooks module from loading on Claude Code 2.1.318.
