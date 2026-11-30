@@ -94,7 +94,8 @@ const engineBottom = (on: On, git: Git = {}) => {
       if (git.grepFail) return ran('', 2)
       const end = args.indexOf('--')
       const asked = args.slice(end + 1)
-      // The patterns git was asked for (each `-e`, or the one before `--`), as git would match them.
+      // The patterns git was asked for (each `-e`, or the one before `--`), as git would match them:
+      // case-insensitive only when `-i` was passed.
       const given = args.slice(0, end).filter((_, at) => args[at - 1] === '-e')
       const patterns = (given.length > 0 ? given : [args[end - 1] ?? '']).map(
         pattern => new RegExp(pattern, args.includes('-i') ? 'i' : ''),
@@ -200,6 +201,21 @@ test('with no word in play, /word says when one is picked', async ($, on) => {
   expect(await word($, 'store')).toBe(NO_WORD)
 })
 
+test('with no word in play, an empty or malformed /word gets the usage line', async ($, on) => {
+  const { said } = engineBottom(on)
+  await start($)
+  expect(await word($, '')).toBe(USAGE)
+  expect(await word($, 'cat')).toBe(USAGE)
+  await $.turn.start(begin('turn-1'))
+  await $.turn.complete(finish('turn-1'))
+  expect(await word($, '')).toBe(USAGE)
+  expect(await word($, '   ')).toBe(USAGE)
+  expect(await word($, 'cr4ne')).toBe(USAGE)
+  expect(await word($, 'cranes')).toBe(USAGE)
+  expect(await word($, 'Crane')).toBe(NO_WORD)
+  expect(said.at(-1)).toBeUndefined()
+})
+
 test("a subagent's turn neither starts a word nor ends one", async ($, on) => {
   const { said, logged, argvs } = engineBottom(on)
   await start($)
@@ -259,6 +275,20 @@ test('a word only seen on a line that looks like a key is never the answer', asy
 test('a file whose only generated mark is a `// DO NOT EDIT` line gives no word', async ($, on) => {
   const files = {
     'src/g.ts': ['// DO NOT EDIT', 'export const storeValue = 1', 'export function readStore() {}'],
+    'src/a.ts': ['const pixelGrid = 1', 'drawPixel()'],
+  }
+  const { logged } = engineBottom(on, { files })
+  await start($)
+  for (let at = 0; at < 8; at++) {
+    await $.turn.start(begin(`turn-${at}`))
+    await $.turn.complete(finish(`turn-${at}`))
+  }
+  expect(logged).toEqual(Array.from({ length: 8 }, () => 'the word was pixel · src/a.ts:1'))
+})
+
+test('a lowercase `// do not edit` header marks the file generated too', async ($, on) => {
+  const files = {
+    'src/g.ts': ['// do not edit', 'export const storeValue = 1', 'export function readStore() {}'],
     'src/a.ts': ['const pixelGrid = 1', 'drawPixel()'],
   }
   const { logged } = engineBottom(on, { files })

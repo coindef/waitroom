@@ -76,10 +76,11 @@ const reveal = ($: EngineInterface, memory: Memory): void => {
 /** One `/word <guess>`: the reply, with the status line moved along when the guess counts. */
 const guess = ($: EngineInterface, memory: Memory, args: unknown): string => {
   const game = memory.game
-  if (game === undefined) return NO_WORD
+  const word = parseGuess(args)
+  // Between turns too, an empty or malformed guess gets the usage line.
+  if (game === undefined) return word === undefined ? USAGE : NO_WORD
   if (game.state === 'solved') return `solved · ${revealLine(game.answer)}`
   if (game.state === 'out') return `out of tries · ${revealLine(game.answer)}`
-  const word = parseGuess(args)
   if (word === undefined) return USAGE
   if (game.guesses.includes(word)) return alreadyLine(word)
   game.guesses.push(word)
