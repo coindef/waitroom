@@ -38,7 +38,7 @@ claude plugin validate ./wait-chore
 claude plugin test     ./wait-chore           # 48 tests
 
 claude plugin validate ./wait-word
-claude plugin test     ./wait-word            # 36 tests
+claude plugin test     ./wait-word            # 38 tests
 node wait-word/tests/same-rules.mjs
 node --experimental-strip-types wait-word/tests/real-git.mjs
 

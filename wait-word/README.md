@@ -39,7 +39,7 @@ When the turn ends, the status line clears. If the word is still unsolved, one l
 the word was store · src/store.ts:1
 ```
 
-Each main-loop turn gets a new word. A guess between turns gets `no word in play · one is picked when a turn starts`.
+Each main-loop turn gets a new word. A five-letter guess between turns gets `no word in play · one is picked when a turn starts`. An empty or malformed `/word` gets the usage line, `/word <guess> · five letters, a to z`, during a turn or between turns.
 
 ## Guessing
 
@@ -90,9 +90,9 @@ The same turn id and the same files give the same word. The word from the last t
 
 ```sh
 claude plugin validate ./wait-word
-claude plugin test     ./wait-word   # 36 tests
+claude plugin test     ./wait-word   # 38 tests
 node wait-word/tests/same-rules.mjs
 node --experimental-strip-types wait-word/tests/real-git.mjs
 ```
 
-`hooks/word.ts` is the word list, the pick, the letter marks and the lines, with no engine. `hooks/secret-rules.ts` is wait-secret's key rules, copied as they are. `tests/same-rules.mjs` fails when that copy no longer matches `wait-secret/hooks/secret.ts`. `hooks/register.ts` is the hooks. `tests/flow.test.ts` is the engine run, with git answered by the test. `tests/real-git.mjs` runs the hooks against temporary repos with real git, so it covers what `git grep` actually lists, such as a header whose only mark is `// DO NOT EDIT`. `tests/load-shape.test.ts` checks that `$` is only passed to a top-level helper, which is the rule that kept a hooks module from loading on Claude Code 2.1.318.
+`hooks/word.ts` is the word list, the pick, the letter marks and the lines, with no engine. `hooks/secret-rules.ts` is wait-secret's key rules, copied as they are. `tests/same-rules.mjs` fails when that copy no longer matches `wait-secret/hooks/secret.ts`. `hooks/register.ts` is the hooks. `tests/flow.test.ts` is the engine run, with git answered by the test. The test's git matches case only when the hooks pass `-i`, so a lowercase `// do not edit` header fails the run if `-i` is dropped. `tests/real-git.mjs` runs the hooks against temporary repos with real git, so it covers what `git grep` actually lists, such as a header whose only mark is `// DO NOT EDIT`. `tests/load-shape.test.ts` checks that `$` is only passed to a top-level helper, which is the rule that kept a hooks module from loading on Claude Code 2.1.318.

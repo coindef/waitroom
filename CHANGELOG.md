@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### wait-word 0.1.1
+
+- **An empty or malformed `/word` between turns shows the usage line.** It used to say `no word in play · one is picked when a turn starts`. Now it gets `/word <guess> · five letters, a to z`, the same line it gets during a turn. A five-letter guess between turns still gets the "no word in play" line.
+- **`claude plugin test` fails if the hooks stop passing `-i` to `git grep`.** A new test has a file whose only generated mark is a lowercase `// do not edit` header. The test's git matches case only when `-i` is passed, so without `-i` that file's words count and the test fails. `claude plugin test` can't start a process, so `tests/real-git.mjs` still runs outside it.
+
 ### wait-word 0.1.0
 
 - **Guess a five-letter word from your own repo while Claude works.** A new optional room. Each main-loop turn picks one word split out of identifiers in up to 60 tracked files, chosen by the turn's id. `/word <guess>` runs mid-turn and marks each letter as in the right spot, elsewhere in the word, or not in it. You get six tries. If the turn ends unsolved, one log line names the word and the file and line it came from. Vendor, build and generated files, lockfiles, `.env` files, lines wait-secret would flag as a key, and hash-like strings give no words. A word has to show up twice and come out of a longer identifier at least once. It reads with `git ls-files` and `git grep`, writes nothing, and makes no network call. There is no dictionary, so any five letters count as a guess.

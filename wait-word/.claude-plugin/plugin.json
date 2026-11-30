@@ -1,6 +1,6 @@
 {
   "name": "wait-word",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Guess a five-letter word split out of the identifiers in your own repo, while Claude works: six tries with /word, each letter marked. Read-only and offline. Skips vendor and generated files, and anything that looks like a key. Optional.",
   "author": {
     "name": "coindef"
