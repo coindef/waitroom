@@ -4,7 +4,16 @@ import type { EngineInterface, Register, RenderElement } from 'claude-code'
 import { REBUILT_NOTICE, repairPluginStore } from './store-file'
 import { TURNS_STORE_KEY } from './store-keys'
 
-import type { BonusBucket, DailyChallengeRecord, DailyGuess, FileBucket, LastVerdict, OpenBet, TurnRecord } from '../types'
+import type {
+  BonusBucket,
+  DailyChallengeRecord,
+  DailyGuess,
+  FileBucket,
+  FilesBet,
+  LastVerdict,
+  OpenBet,
+  TurnRecord,
+} from '../types'
 import {
   asDuration,
   askRoomFor,
@@ -58,6 +67,7 @@ import {
   undoVerdict,
   VERDICT_CHROME,
 } from './bet'
+import { acceptedLine, changedPaths, CLOSED_LINE, parseFilesBet, revealLine, scoreFilesBet, USAGE } from './files'
 
 const PANE = 'bet-on-your-agent'
 const DAILY_CHALLENGE_STORE_KEY = 'dailyChallenges'
@@ -97,6 +107,11 @@ let notedBadHistory = false
 const badgeNote = atom({ plugin: 'bet-on-your-agent', key: 'badgeNote' } as const, null as string | null)
 /** How many turns have offered a bonus question so far; drives the rotation. */
 const bonusRotation = atom({ plugin: 'bet-on-your-agent', key: 'bonusRotation' } as const, 0)
+/** A `/files` bet placed between turns, for the next main turn to take up. */
+const pendingFilesBet = atom(
+  { plugin: 'bet-on-your-agent', key: 'pendingFilesBet' } as const,
+  null as string[] | null,
+)
 /** When this session began, for the recap card's "this session" when it has no id. */
 const sessionStartedAt = atom(
   { plugin: 'bet-on-your-agent', key: 'sessionStartedAt' } as const,
@@ -141,6 +156,7 @@ const turnStamp = (one: TurnRecord): string =>
     one.bonusActual ?? '',
     one.filesUnknown === true ? 1 : 0,
     one.sessionId ?? '',
+    one.filesBet === undefined ? '' : JSON.stringify(one.filesBet),
   ].join('\u001f')
 
 const sameHistory = (left: readonly TurnRecord[], right: readonly TurnRecord[]): boolean => {
@@ -468,6 +484,69 @@ const noteFile = async ($: EngineInterface, path: string | undefined) => {
 }
 
 /**
+ * One edit that ran, for bet-files: its path joins the turn's changed set,
+ * and the first one closes `/files` for the rest of the turn. A subagent's
+ * edit counts too: it is still Claude changing the file this turn.
+ */
+const noteEdit = async ($: EngineInterface, path: string | undefined) => {
+  await update($, open, bet => {
+    const edited = bet.edited ?? []
+    const known = path === undefined || path === '' || edited.includes(path)
+
+    return {
+      ...bet,
+      isFilesClosed: true as const,
+      edited: known ? edited : [...edited, path].slice(-WORKTREE_LIMIT),
+    }
+  })
+}
+
+/**
+ * The root a `/files` path is relative to: the git top level, or the
+ * session's root outside a repository. Undefined when neither answers.
+ */
+const repoRoot = async ($: EngineInterface): Promise<string | undefined> => {
+  const top = await runGit($, ['rev-parse', '--show-toplevel'])
+  const root = top?.exitCode === 0 ? top.stdout.trim() : ''
+  if (root !== '') return root
+  const session = await $.session.root().catch(() => undefined)
+
+  return typeof session === 'string' && session.trim() !== '' ? session.trim() : undefined
+}
+
+/**
+ * This turn's `/files` bet, scored and printed. Undefined when there was
+ * none. Never throws: a turn always ends, and its record is still written.
+ */
+const settleFilesBet = async ($: EngineInterface, bet: OpenBet): Promise<FilesBet | undefined> => {
+  if (bet.filesBet === undefined || bet.filesBet.length === 0) return undefined
+  try {
+    const edited = bet.edited ?? []
+    const root = edited.length === 0 ? undefined : await repoRoot($)
+    const result = scoreFilesBet(bet.filesBet, changedPaths(edited, root))
+    $.ui.log(revealLine(result))
+
+    return result
+  } catch {
+    return undefined
+  }
+}
+
+/** One `/files`: the reply, and the bet placed, replaced or left as it was. */
+const placeFilesBet = async ($: EngineInterface, args: unknown): Promise<string> => {
+  const isBusy = await read($, busy)
+  const bet = await read($, open)
+  if (isBusy && bet.isFilesClosed === true) return CLOSED_LINE
+  const paths = parseFilesBet(args)
+  if (paths === undefined) return USAGE
+  // Between turns the bet waits for the next one.
+  if (isBusy) await update($, open, now => ({ ...now, filesBet: paths }))
+  else await update($, pendingFilesBet, () => paths)
+
+  return acceptedLine(paths.length)
+}
+
+/**
  * Counts one tool call on the open main turn, whichever tool and whether or
  * not it was denied — the bonus question asks "how many", not "how many that
  * ran". The caller leaves out a call that carries an agentId: that call is a
@@ -647,6 +726,17 @@ export const register: Register = (on, options) => {
       name: 'bet-recap',
       description: 'A shareable, plain-text recap card for this session',
     })
+    try {
+      // immediate: a bet typed while Claude works is taken then, not after the turn.
+      await $.command.register({
+        name: 'files',
+        description: 'Bet on which files Claude changes this turn',
+        argumentHint: '<path> [path] [path]',
+        immediate: true,
+      })
+    } catch {
+      // A refused registration leaves the rest of the start as it was. It is tried again on the next start.
+    }
     if (config.autoOpen) void $.ui.open({ id: PANE, title: 'Bet on your agent' }).catch(() => undefined)
     // Guarded: session.start fires again on every hot reload while $.state
     // survives it, so an unconditional write would move "this session" to
@@ -661,6 +751,8 @@ export const register: Register = (on, options) => {
 
     return next(e)
   }).catch(($, e, next) => next(e))
+
+  on('command.run', { command: 'files' }, async ($, e) => ({ text: await placeFilesBet($, e.args) }))
 
   on('command.run', { command: 'bet' }, async $ => {
     void $.ui.open({ id: PANE, title: 'Bet on your agent' }).catch(() => undefined)
@@ -701,21 +793,30 @@ export const register: Register = (on, options) => {
   // One hook per tool so `e` narrows to that tool's own input.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) await noteFile($, e.file_path)
+    if (!ran.deny && !ran.isError) {
+      await noteFile($, e.file_path)
+      await noteEdit($, e.file_path)
+    }
 
     return ran
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) await noteFile($, e.file_path)
+    if (!ran.deny && !ran.isError) {
+      await noteFile($, e.file_path)
+      await noteEdit($, e.file_path)
+    }
 
     return ran
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) await noteFile($, e.notebook_path)
+    if (!ran.deny && !ran.isError) {
+      await noteFile($, e.notebook_path)
+      await noteEdit($, e.notebook_path)
+    }
 
     return ran
   }).catch(($, e, next) => next(e))
@@ -757,6 +858,9 @@ export const register: Register = (on, options) => {
       !isFirstWeek && dailyLog !== undefined && challengeFor(dailyLog, today) === undefined
         ? dailyChallengeDimFor(today)
         : undefined
+    // A `/files` bet placed between turns is this turn's.
+    const waitingFiles = await read($, pendingFilesBet)
+    if (waitingFiles !== null) await update($, pendingFilesBet, () => null)
     // The betting window opens here and closes when the turn lands.
     await update($, open, () => ({
       turnId: e.turnId,
@@ -765,6 +869,7 @@ export const register: Register = (on, options) => {
       toolCalls: 0,
       ...(dim === undefined ? {} : { bonusDim: dim }),
       ...(dailyDim === undefined ? {} : { dailyChallengeDim: dailyDim }),
+      ...(waitingFiles === null ? {} : { filesBet: waitingFiles }),
     }))
     await update($, busy, () => true)
     // A new turn's own questions take over the band; the last verdict is
@@ -805,6 +910,7 @@ export const register: Register = (on, options) => {
         ? bonusBucketOf(dim, dim === 'duration' ? e.durationMs : dim === 'files' ? files : bet.toolCalls)
         : undefined
     const sessionId = await sessionIdOf($)
+    const filesBet = isThisTurn ? await settleFilesBet($, bet) : undefined
     const record: TurnRecord = {
       turnId: e.turnId,
       at: await $.clock.now(),
@@ -823,6 +929,7 @@ export const register: Register = (on, options) => {
       ...(dim === undefined ? {} : { bonusDim: dim }),
       ...(isThisTurn && bet.saidBonus !== undefined ? { saidBonus: bet.saidBonus } : {}),
       ...(bonusActual === undefined ? {} : { bonusActual }),
+      ...(filesBet === undefined ? {} : { filesBet }),
     }
     const before = await loadTurns($)
     // A failed read is not an empty history. Skip this turn's record — and

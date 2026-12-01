@@ -11,7 +11,7 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import type { Rank, TurnRecord } from '../types'
+import type { FilesBet, Rank, TurnRecord } from '../types'
 import type { CalibrationRow } from './bet'
 import { isCalibrating, report } from './bet'
 import { TURNS_STORE_KEY } from './store-keys'
@@ -28,6 +28,8 @@ export type BetCall = {
   saidConfidence?: number
   /** The verdict; absent until there is one, and on a verdict waved away. */
   outcome?: BetOutcome
+  /** The turn's `/files` bet (bet-files) and how it came out; absent when there was none. */
+  files?: FilesBet
 }
 
 /**
@@ -65,14 +67,29 @@ const outcomeOf = (one: TurnRecord): BetOutcome | undefined => {
   return one.landed === false ? 'needed-fixing' : undefined
 }
 
+const isPathList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(path => typeof path === 'string')
+
+/** A copy of the stored `/files` bet, or undefined when it is missing or not that shape. */
+const filesOf = (one: TurnRecord): FilesBet | undefined => {
+  const stored: unknown = one.filesBet
+  if (typeof stored !== 'object' || stored === null) return undefined
+  const { said, hit, isUnscored } = stored as Record<string, unknown>
+  if (!isPathList(said) || said.length === 0 || !isPathList(hit)) return undefined
+
+  return { said: [...said], hit: [...hit], ...(isUnscored === true ? { isUnscored: true as const } : {}) }
+}
+
 const callOf = (one: TurnRecord): BetCall => {
   const outcome = outcomeOf(one)
+  const files = filesOf(one)
 
   return {
     turnId: one.turnId,
     at: one.at,
     ...(one.saidConfidence === undefined ? {} : { saidConfidence: one.saidConfidence }),
     ...(outcome === undefined ? {} : { outcome }),
+    ...(files === undefined ? {} : { files }),
   }
 }
 

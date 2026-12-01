@@ -102,6 +102,21 @@ export type TurnRecord = {
    * that one is left unscored.
    */
   bonusActual?: BonusBucket
+  /** The turn's `/files` bet and its result; absent when there was none. */
+  filesBet?: FilesBet
+}
+
+/**
+ * A `/files` bet (bet-files) and how it came out, kept on the turn's record.
+ *
+ * `said` holds the repo paths bet on, in the order typed. `hit` holds those
+ * Claude changed through Edit, Write or NotebookEdit.
+ */
+export type FilesBet = {
+  said: string[]
+  hit: string[]
+  /** Set when Claude changed no files that turn: the bet is kept and not scored. */
+  isUnscored?: true
 }
 
 /** A yes/no guess, and what actually happened — the daily challenge's own shape, simpler than the main bet's because the outcome is read off the turn's own stats rather than a human verdict. */
@@ -198,6 +213,12 @@ export type OpenBet = {
    * and says nothing about the bets already placed this turn.
    */
   isDailyChallengeDeclined?: true
+  /** The repo paths of this turn's `/files` bet; absent until one is placed. */
+  filesBet?: string[]
+  /** Paths the edit tools wrote this turn, as the tools gave them, for the `/files` reveal. */
+  edited?: string[]
+  /** Set at Claude's first edit of the turn: `/files` takes no bet after it. */
+  isFilesClosed?: true
 }
 
 declare module 'claude-code' {
@@ -242,6 +263,8 @@ declare module 'claude-code' {
        * gives no id: every record at or after it.
        */
       sessionStartedAt: number | null
+      /** A `/files` bet placed between turns, taken up by the next main turn; null when none waits. */
+      pendingFilesBet: string[] | null
     }
   }
 }

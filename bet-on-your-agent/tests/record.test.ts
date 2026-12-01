@@ -278,3 +278,33 @@ test('the turns it hands back are a copy: pushing onto them or sorting them chan
   fromLoaded.sort((a, b) => b.at - a.at)
   expect(mine).toStrictEqual(records)
 })
+
+test('a turn with a /files bet reads back its files entry, as a copy', async () => {
+  const filesBet = { said: ['src/a.ts', 'lib/c.ts'], hit: ['src/a.ts'] }
+  const records = [turn(), turn({ filesBet }), turn({ filesBet: { said: ['a.ts'], hit: [], isUnscored: true } })]
+  const view = betRecordOf(records)
+
+  expect(view.calls[0]?.files).toBeUndefined()
+  expect(view.calls[1]?.files).toEqual(filesBet)
+  expect(view.calls[2]?.files).toEqual({ said: ['a.ts'], hit: [], isUnscored: true })
+  view.calls[1]?.files?.said.push('x.ts')
+  expect(filesBet.said).toEqual(['src/a.ts', 'lib/c.ts'])
+  // The calibration does not move for it.
+  expectReportNumbers(view, records)
+})
+
+test('a files entry that is not a bet is left off its call, and the turn still reads', async () => {
+  const bad = [
+    null,
+    'src/a.ts',
+    ['src/a.ts'],
+    { said: [], hit: [] },
+    { said: 'src/a.ts', hit: [] },
+    { said: ['src/a.ts'], hit: [1] },
+    { said: ['src/a.ts'] },
+  ]
+  const view = betRecordOf(bad.map(filesBet => turn({ filesBet } as never)))
+
+  expect(view.calls).toHaveLength(bad.length)
+  expect(view.calls.every(call => call.files === undefined)).toBe(true)
+})
