@@ -22,10 +22,10 @@ export const USAGE = `/files <path> [path] [path] · up to ${MAX_PATHS} repo pat
 
 export const CLOSED_LINE = 'bets closed · Claude already started editing'
 
-export const NO_EDITS_LINE = 'bet-files: Claude changed no files · no score'
+export const NO_EDITS_LINE = 'Claude changed no files · no score'
 
 export const acceptedLine = (count: number): string =>
-  `bet-files: ${count} ${count === 1 ? 'file' : 'files'} on the line · revealed when Claude stops`
+  `${count} ${count === 1 ? 'file' : 'files'} on the line · revealed when Claude stops`
 
 /** `.` and `..` resolved, empty segments dropped; undefined when `..` climbs out. */
 const segmentsOf = (path: string): string[] | undefined => {
@@ -136,12 +136,12 @@ const cutTo = (text: string, room: number): string => {
  * The line printed when the turn stops.
  *
  * Every path with its mark. When that runs past 80 columns, lead included,
- * only the misses follow `hit N/M`, and misses that still do not fit are cut
+ * only the misses follow `files hit N/M`, and misses that still do not fit are cut
  * with an ellipsis.
  */
 export const revealLine = (bet: FilesBet): string => {
   if (bet.isUnscored === true) return NO_EDITS_LINE
-  const head = `bet-files: hit ${bet.hit.length}/${bet.said.length}`
+  const head = `files hit ${bet.hit.length}/${bet.said.length}`
   const room = LINE_COLUMNS - columnsOf(LOG_LEAD)
   const full = [head, ...bet.said.map(path => `${path} ${bet.hit.includes(path) ? '✓' : '✗'}`)].join(' · ')
   if (columnsOf(full) <= room) return full

@@ -83,7 +83,7 @@ const engineBottom = (on: On, options: Options = {}) => {
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
 
   /** The bet-files lines logged so far: the rest of the plugin's log is not under test here. */
-  const filesLines = () => logged.filter(line => line.startsWith('bet-files:'))
+  const filesLines = () => logged.filter(line => line.startsWith('files hit ') || line === NO_EDITS_LINE)
 
   return { data, logged, registered, writes, state, filesLines }
 }
@@ -144,7 +144,7 @@ test('a bet and no edits: the turn says so and scores nothing', async ($, on) =>
   const { data, filesLines } = engineBottom(on)
   await start($)
   await begin($, 'turn-1')
-  expect(await files($, 'src/a.ts lib/b.ts')).toBe('bet-files: 2 files on the line · revealed when Claude stops')
+  expect(await files($, 'src/a.ts lib/b.ts')).toBe('2 files on the line · revealed when Claude stops')
   await finish($, 'turn-1')
   expect(filesLines()).toEqual([NO_EDITS_LINE])
   expect(await lastFilesBet(data)).toEqual({ said: ['src/a.ts', 'lib/b.ts'], hit: [], isUnscored: true })
@@ -155,13 +155,13 @@ test('a partial hit: each path marked, the count first, saved to the record', as
   await start($)
   await begin($, 'turn-1')
   expect(await files($, 'src/a.ts src/b.ts lib/c.ts')).toBe(
-    'bet-files: 3 files on the line · revealed when Claude stops',
+    '3 files on the line · revealed when Claude stops',
   )
   await edit($, `${ROOT}/src/a.ts`)
   await $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/b.ts`, content: 'hi' })
   await edit($, `${ROOT}/src/other.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗'])
+  expect(filesLines()).toEqual(['files hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗'])
   expect(await lastFilesBet(data)).toEqual({ said: ['src/a.ts', 'src/b.ts', 'lib/c.ts'], hit: ['src/a.ts', 'src/b.ts'] })
 })
 
@@ -173,7 +173,7 @@ test('a full hit, with a notebook edit counted', async ($, on) => {
   await edit($, `${ROOT}/src/a.ts`)
   await $.tool.call({ tool: 'NotebookEdit', notebook_path: `${ROOT}/nb/x.ipynb`, new_source: 'print(1)' })
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 2/2 · src/a.ts ✓ · nb/x.ipynb ✓'])
+  expect(filesLines()).toEqual(['files hit 2/2 · src/a.ts ✓ · nb/x.ipynb ✓'])
   expect(await lastFilesBet(data)).toEqual({ said: ['src/a.ts', 'nb/x.ipynb'], hit: ['src/a.ts', 'nb/x.ipynb'] })
 })
 
@@ -187,7 +187,7 @@ test('a late bet after the first edit is refused and the earlier bet stands', as
   // Closed whatever is typed: an invalid /files gets the same line.
   expect(await files($, '')).toBe(CLOSED_LINE)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 0/1 · src/a.ts ✗'])
+  expect(filesLines()).toEqual(['files hit 0/1 · src/a.ts ✗'])
   expect(await lastFilesBet(data)).toEqual({ said: ['src/a.ts'], hit: [] })
 })
 
@@ -210,7 +210,7 @@ test('the lock lasts one turn: the next turn takes bets again', async ($, on) =>
   expect(await files($, 'src/a.ts')).toBe(CLOSED_LINE)
   await finish($, 'turn-1')
   await begin($, 'turn-2')
-  expect(await files($, 'src/a.ts')).toBe('bet-files: 1 file on the line · revealed when Claude stops')
+  expect(await files($, 'src/a.ts')).toBe('1 file on the line · revealed when Claude stops')
   await finish($, 'turn-2')
   expect(filesLines()).toEqual([NO_EDITS_LINE])
 })
@@ -221,7 +221,7 @@ test('a denied edit neither closes bets nor counts as a change', async ($, on) =
   await begin($, 'turn-1')
   await files($, 'src/denied.ts')
   await edit($, `${ROOT}/src/denied.ts`)
-  expect(await files($, 'src/denied.ts src/a.ts')).toBe('bet-files: 2 files on the line · revealed when Claude stops')
+  expect(await files($, 'src/denied.ts src/a.ts')).toBe('2 files on the line · revealed when Claude stops')
   await finish($, 'turn-1')
   expect(filesLines()).toEqual([NO_EDITS_LINE])
 })
@@ -231,10 +231,10 @@ test('a new /files before the first edit replaces the old bet', async ($, on) =>
   await start($)
   await begin($, 'turn-1')
   await files($, 'src/a.ts src/b.ts')
-  expect(await files($, 'lib/c.ts')).toBe('bet-files: 1 file on the line · revealed when Claude stops')
+  expect(await files($, 'lib/c.ts')).toBe('1 file on the line · revealed when Claude stops')
   await edit($, `${ROOT}/lib/c.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/1 · lib/c.ts ✓'])
+  expect(filesLines()).toEqual(['files hit 1/1 · lib/c.ts ✓'])
   expect(await lastFilesBet(data)).toEqual({ said: ['lib/c.ts'], hit: ['lib/c.ts'] })
 })
 
@@ -246,7 +246,7 @@ test('an invalid /files keeps the bet already placed', async ($, on) => {
   expect(await files($, '/etc/passwd')).toBe(USAGE)
   await edit($, `${ROOT}/src/a.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/1 · src/a.ts ✓'])
+  expect(filesLines()).toEqual(['files hit 1/1 · src/a.ts ✓'])
 })
 
 test('./src/a.ts matches an edit of src/a.ts, and the line shows the repo path', async ($, on) => {
@@ -256,7 +256,7 @@ test('./src/a.ts matches an edit of src/a.ts, and the line shows the repo path',
   await files($, './src/a.ts ./lib//b.ts lib/')
   await edit($, `${ROOT}/src/a.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/3 · src/a.ts ✓ · lib/b.ts ✗ · lib ✗'])
+  expect(filesLines()).toEqual(['files hit 1/3 · src/a.ts ✓ · lib/b.ts ✗ · lib ✗'])
   expect(await lastFilesBet(data)).toEqual({ said: ['src/a.ts', 'lib/b.ts', 'lib'], hit: ['src/a.ts'] })
 })
 
@@ -276,7 +276,7 @@ test('the same path typed twice is one file on the line', async ($, on) => {
   engineBottom(on)
   await start($)
   await begin($, 'turn-1')
-  expect(await files($, 'src/a.ts ./src/a.ts')).toBe('bet-files: 1 file on the line · revealed when Claude stops')
+  expect(await files($, 'src/a.ts ./src/a.ts')).toBe('1 file on the line · revealed when Claude stops')
 })
 
 test('shell writes do not count in v1, and do not close bets', async ($, on) => {
@@ -285,7 +285,7 @@ test('shell writes do not count in v1, and do not close bets', async ($, on) => 
   await begin($, 'turn-1')
   await files($, 'src/a.ts')
   await $.tool.call({ tool: 'Bash', command: 'echo hi > src/a.ts' } as never)
-  expect(await files($, 'src/a.ts lib/b.ts')).toBe('bet-files: 2 files on the line · revealed when Claude stops')
+  expect(await files($, 'src/a.ts lib/b.ts')).toBe('2 files on the line · revealed when Claude stops')
   await finish($, 'turn-1')
   expect(filesLines()).toEqual([NO_EDITS_LINE])
 })
@@ -313,17 +313,17 @@ test("a subagent's edit closes bets and counts; its own turn end reveals nothing
   expect(filesLines()).toEqual([])
   expect(await files($, 'src/b.ts')).toBe(CLOSED_LINE)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/1 · src/a.ts ✓'])
+  expect(filesLines()).toEqual(['files hit 1/1 · src/a.ts ✓'])
 })
 
 test('a bet placed between turns rides on the next turn', async ($, on) => {
   const { filesLines } = engineBottom(on)
   await start($)
-  expect(await files($, 'src/a.ts')).toBe('bet-files: 1 file on the line · revealed when Claude stops')
+  expect(await files($, 'src/a.ts')).toBe('1 file on the line · revealed when Claude stops')
   await begin($, 'turn-1')
   await edit($, `${ROOT}/src/a.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/1 · src/a.ts ✓'])
+  expect(filesLines()).toEqual(['files hit 1/1 · src/a.ts ✓'])
   // Used once: the turn after has no bet.
   await begin($, 'turn-2')
   await finish($, 'turn-2')
@@ -337,7 +337,7 @@ test('outside a git repo, paths are read from the session root', async ($, on) =
   await files($, 'src/a.ts')
   await edit($, `${ROOT}/src/a.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/1 · src/a.ts ✓'])
+  expect(filesLines()).toEqual(['files hit 1/1 · src/a.ts ✓'])
 })
 
 test('paths are repo paths from the git top level, not the folder Claude started in', async ($, on) => {
@@ -347,7 +347,7 @@ test('paths are repo paths from the git top level, not the folder Claude started
   await files($, 'packages/app/src/a.ts src/a.ts')
   await edit($, `${ROOT}/packages/app/src/a.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/2 · packages/app/src/a.ts ✓ · src/a.ts ✗'])
+  expect(filesLines()).toEqual(['files hit 1/2 · packages/app/src/a.ts ✓ · src/a.ts ✗'])
 })
 
 test('a turn end that is not the bet\'s turn reveals nothing and keeps nothing', async ($, on) => {
@@ -368,7 +368,7 @@ test('git missing altogether still reveals the bet', async ($, on) => {
   await files($, 'src/a.ts')
   await edit($, `${ROOT}/src/a.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/1 · src/a.ts ✓'])
+  expect(filesLines()).toEqual(['files hit 1/1 · src/a.ts ✓'])
 })
 
 test('a store that will not take the write still reveals the bet and ends the turn', async ($, on) => {
@@ -379,7 +379,7 @@ test('a store that will not take the write still reveals the bet and ends the tu
   await edit($, `${ROOT}/src/a.ts`)
   state.failWrites = true
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['bet-files: hit 1/1 · src/a.ts ✓'])
+  expect(filesLines()).toEqual(['files hit 1/1 · src/a.ts ✓'])
   expect(logged).toContain("couldn't save that turn")
 })
 
@@ -436,7 +436,7 @@ test('an interrupted turn still reveals its bet, on a record kept as interrupted
   await files($, 'src/a.ts src/b.ts')
   await edit($, `${ROOT}/src/b.ts`)
   await finish($, 'turn-1', { isAborted: true })
-  expect(filesLines()).toEqual(['bet-files: hit 1/2 · src/a.ts ✗ · src/b.ts ✓'])
+  expect(filesLines()).toEqual(['files hit 1/2 · src/a.ts ✗ · src/b.ts ✓'])
   const turn = (data.turns as Record<string, unknown>[])[0]
   expect(turn?.isAborted).toBe(true)
   expect(turn?.filesBet).toEqual({ said: ['src/a.ts', 'src/b.ts'], hit: ['src/b.ts'] })

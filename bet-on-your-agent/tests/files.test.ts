@@ -25,10 +25,10 @@ import {
 test('the screen lines are the ones issue #128 locked', () => {
   expect(USAGE).toBe('/files <path> [path] [path] · up to 3 repo paths')
   expect(CLOSED_LINE).toBe('bets closed · Claude already started editing')
-  expect(NO_EDITS_LINE).toBe('bet-files: Claude changed no files · no score')
-  expect(acceptedLine(3)).toBe('bet-files: 3 files on the line · revealed when Claude stops')
-  expect(acceptedLine(2)).toBe('bet-files: 2 files on the line · revealed when Claude stops')
-  expect(acceptedLine(1)).toBe('bet-files: 1 file on the line · revealed when Claude stops')
+  expect(NO_EDITS_LINE).toBe('Claude changed no files · no score')
+  expect(acceptedLine(3)).toBe('3 files on the line · revealed when Claude stops')
+  expect(acceptedLine(2)).toBe('2 files on the line · revealed when Claude stops')
+  expect(acceptedLine(1)).toBe('1 file on the line · revealed when Claude stops')
   expect(MAX_PATHS).toBe(3)
   expect(LINE_COLUMNS).toBe(80)
   expect(LOG_LEAD).toBe('● bet-on-your-agent: ')
@@ -130,10 +130,10 @@ test('a turn that changed no files keeps the bet and scores nothing', () => {
 
 test('the reveal names every path with its mark', () => {
   expect(revealLine({ said: ['src/a.ts', 'src/b.ts', 'lib/c.ts'], hit: ['src/a.ts', 'src/b.ts'] })).toBe(
-    'bet-files: hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗',
+    'files hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗',
   )
-  expect(revealLine({ said: ['a.ts'], hit: ['a.ts'] })).toBe('bet-files: hit 1/1 · a.ts ✓')
-  expect(revealLine({ said: ['a.ts', 'b.ts'], hit: [] })).toBe('bet-files: hit 0/2 · a.ts ✗ · b.ts ✗')
+  expect(revealLine({ said: ['a.ts'], hit: ['a.ts'] })).toBe('files hit 1/1 · a.ts ✓')
+  expect(revealLine({ said: ['a.ts', 'b.ts'], hit: [] })).toBe('files hit 0/2 · a.ts ✗ · b.ts ✗')
   expect(revealLine({ said: ['a.ts'], hit: [], isUnscored: true })).toBe(NO_EDITS_LINE)
 })
 
@@ -142,27 +142,33 @@ const long = (name: string) => `src/handlers/${name}.ts`
 test('past 80 columns the reveal lists only the misses', () => {
   const bet = { said: [long('auth'), long('users'), long('billing')], hit: [long('auth'), long('users')] }
   const line = revealLine(bet)
-  expect(line).toBe(`bet-files: hit 2/3 · ${long('billing')} ✗`)
+  expect(line).toBe(`files hit 2/3 · ${long('billing')} ✗`)
   expect([...(LOG_LEAD + line)].length <= LINE_COLUMNS).toBe(true)
 })
 
 test('a long full hit is the count alone', () => {
   const bet = { said: [long('auth'), long('users'), long('billing')], hit: [long('auth'), long('users'), long('billing')] }
-  expect(revealLine(bet)).toBe('bet-files: hit 3/3')
+  expect(revealLine(bet)).toBe('files hit 3/3')
 })
 
 test('misses that still do not fit are cut to the width with an ellipsis', () => {
   const bet = { said: [long('auth'), long('users'), long('billing')], hit: [] }
   const line = revealLine(bet)
-  expect(line.startsWith('bet-files: hit 0/3 · src/handlers/auth.ts ✗ · ')).toBe(true)
+  expect(line.startsWith('files hit 0/3 · src/handlers/auth.ts ✗ · ')).toBe(true)
   expect(line.endsWith('…')).toBe(true)
   expect([...(LOG_LEAD + line)].length).toBe(LINE_COLUMNS)
 })
 
 test('a line that fits at 80 columns, lead included, is left whole', () => {
   // 21 columns of lead plus 59 of text is exactly 80.
-  const path = 'x'.repeat(59 - 'bet-files: hit 1/1 · '.length - ' ✓'.length)
+  const path = 'x'.repeat(59 - 'files hit 1/1 · '.length - ' ✓'.length)
   const line = revealLine({ said: [path], hit: [path] })
   expect([...(LOG_LEAD + line)].length).toBe(LINE_COLUMNS)
-  expect(line).toBe(`bet-files: hit 1/1 · ${path} ✓`)
+  expect(line).toBe(`files hit 1/1 · ${path} ✓`)
+})
+
+test('one column past 80, lead included, drops to the misses', () => {
+  const path = 'x'.repeat(59 - 'files hit 1/1 · '.length - ' ✓'.length + 1)
+  expect(revealLine({ said: [path], hit: [path] })).toBe('files hit 1/1')
+  expect(revealLine({ said: [path], hit: [] })).toBe(`files hit 0/1 · ${path.slice(0, 59 - 'files hit 0/1 · '.length - 1)}…`)
 })

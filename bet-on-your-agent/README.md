@@ -217,7 +217,7 @@ Claude may create it. The command runs mid-turn and doesn't interrupt Claude:
 
 ```
 /files src/a.ts src/b.ts lib/c.ts
-bet-files: 3 files on the line · revealed when Claude stops
+3 files on the line · revealed when Claude stops
 ```
 
 Bets stay open until Claude's first Edit, Write or NotebookEdit of the turn.
@@ -228,15 +228,15 @@ turns is the bet for the next turn.
 When the turn stops, one line marks each path:
 
 ```
-bet-files: hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗
+files hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗
 ```
 
 A path counts as changed when Claude edited it through Edit, Write or
 NotebookEdit this turn, a subagent's edits included. Shell writes don't count
 yet. `./src/a.ts` and `src/a.ts` are the same path, and so are `lib/` and
 `lib`. Case counts, as it does in git. If Claude changed no files in the repo,
-the line is `bet-files: Claude changed no files · no score`. If the line would
-run past 80 columns, it lists only the misses after `hit N/M`. With no bet,
+the line is `Claude changed no files · no score`. If the line would
+run past 80 columns, it lists only the misses after `files hit N/M`. With no bet,
 nothing is printed.
 
 An empty `/files`, more than three paths, an absolute path, or one outside the
@@ -297,7 +297,7 @@ you fix or delete that file by hand. Installed from GitHub
 
 ```
 claude plugin validate .     # manifest and hooks, as the engine reads them
-claude plugin test .         # 237 tests
+claude plugin test .         # 238 tests
 ```
 
 The scoring lives in `hooks/bet.ts` with no engine dependency and is tested
