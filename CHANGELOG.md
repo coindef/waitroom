@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### bet-on-your-agent 0.7.0
+
+- **Bet on which files Claude changes this turn (bet-files).** `/files <path> [path] [path]` takes one to three repo paths while Claude works and doesn't interrupt the turn. It replies `bet-files: 3 files on the line · revealed when Claude stops`. A new `/files` replaces the bet until Claude's first Edit, Write or NotebookEdit. After that it replies `bets closed · Claude already started editing`. When the turn stops, one line such as `bet-files: hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗` marks each path, and past 80 columns it lists only the misses. A turn with no edits in the repo prints `bet-files: Claude changed no files · no score`. Shell writes don't count yet. An empty bet, more than three paths, an absolute path or one outside the repo gets `/files <path> [path] [path] · up to 3 repo paths`. The result is saved on the turn's bet record, and the record reader returns it as `files`. The confidence bet, the file-count question and `/bet` are unchanged. With no bet, nothing is printed.
+
 ### wait-word 0.1.1
 
 - **An empty or malformed `/word` between turns shows the usage line.** It used to say `no word in play · one is picked when a turn starts`. Now it gets `/word <guess> · five letters, a to z`, the same line it gets during a turn. A five-letter guess between turns still gets the "no word in play" line.

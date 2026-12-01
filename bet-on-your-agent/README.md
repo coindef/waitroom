@@ -209,12 +209,51 @@ yet to judge against. In a narrow terminal the question wraps onto a second
 line rather than being cut. `/bet-recap`'s "Daily challenge" row shows a run of
 right days once it reaches two (`4-day streak`), else today's own result.
 
+## Bet on files
+
+`/files` bets on which files Claude will change this turn. Name one to three
+paths, relative to the repo root. A path doesn't have to exist yet, because
+Claude may create it. The command runs mid-turn and doesn't interrupt Claude:
+
+```
+/files src/a.ts src/b.ts lib/c.ts
+bet-files: 3 files on the line · revealed when Claude stops
+```
+
+Bets stay open until Claude's first Edit, Write or NotebookEdit of the turn.
+Until then, a new `/files` replaces the old bet. After it, `/files` replies
+`bets closed · Claude already started editing`. A `/files` typed between
+turns is the bet for the next turn.
+
+When the turn stops, one line marks each path:
+
+```
+bet-files: hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗
+```
+
+A path counts as changed when Claude edited it through Edit, Write or
+NotebookEdit this turn, a subagent's edits included. Shell writes don't count
+yet. `./src/a.ts` and `src/a.ts` are the same path, and so are `lib/` and
+`lib`. Case counts, as it does in git. If Claude changed no files in the repo,
+the line is `bet-files: Claude changed no files · no score`. If the line would
+run past 80 columns, it lists only the misses after `hit N/M`. With no bet,
+nothing is printed.
+
+An empty `/files`, more than three paths, an absolute path, or one outside the
+repo gets `/files <path> [path] [path] · up to 3 repo paths`, and any bet
+already placed stays.
+
+The result is saved with the turn in the same bet history. The confidence
+score, the file-count question and `/bet` don't change. It reads paths
+locally and makes no network call.
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `/bet` | Prints your record and opens the pane |
 | `/bet-recap` | A shareable, plain-text recap card for this session, sized to fit the terminal it is printed in; in your first week, also where the badges and extras are |
+| `/files <path> [path] [path]` | Bets on which files Claude changes this turn, revealed when it stops. Runs mid-turn |
 
 ## Settings
 
@@ -258,14 +297,16 @@ you fix or delete that file by hand. Installed from GitHub
 
 ```
 claude plugin validate .     # manifest and hooks, as the engine reads them
-claude plugin test .         # 190 tests
+claude plugin test .         # 237 tests
 ```
 
 The scoring lives in `hooks/bet.ts` with no engine dependency and is tested
 directly; `hooks/register.tsx` is the hooks module and `types/index.d.ts` the
 state contract. `tests/band.test.tsx` drives the whole loop through the engine:
 place a bet while a turn runs, land the turn, answer the verdict, and read the
-call back out of the record.
+call back out of the record. bet-files' rules live in `hooks/files.ts`, tested
+in `tests/files.test.ts`, and `tests/files-flow.test.ts` runs `/files` through
+the engine.
 
 ## The first minute
 
