@@ -5,7 +5,7 @@
 ### bet-on-your-agent 0.7.1
 
 - **A failed edit is not a changed file for `/files`.** An Edit, Write or NotebookEdit that reports an error, or that a hook denies, even with an empty reason, no longer counts toward `files hit N/M` and no longer closes bets. Before, a deny with an empty reason counted. A new test fails if the error check is removed.
-- **The `/files` reveal fits 80 columns in terminals that draw `●`, `✓` and `✗` two columns wide.** The width check now counts those three as two columns each. Before, a reveal with short paths could measure under 80 and still wrap its last mark, such as `src/miss.ts ✗`, onto a second row. Now that line lists only the misses after `files hit N/M`.
+- **The `/files` reveal fits the usable terminal width, which is 4 columns less than the window (76 on an 80-column terminal).** A live session on 0.7.1 still wrapped the short-path line at 80 through 83 columns and only sat on one row at 84. The hook now fits to `columns − 4`, or 76 when it has not seen the width. Claude Code draws `●`, `✓`, `✗` and `…` two columns wide in the transcript (a raw tmux pane draws them one wide), and the width check counts them that way. A line that still does not fit lists only the misses after `files hit N/M`. A cut stays one column inside that budget so the `…` line does not soft-wrap at a mid-dot (a 76-column cut still wrapped at 80 and sat on one row at 81), and no longer leaves a space before `…`.
 
 ### bet-on-your-agent 0.7.0
 

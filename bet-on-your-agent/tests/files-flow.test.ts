@@ -169,7 +169,7 @@ test('a partial hit: each path marked, the count first, saved to the record', as
   await $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/b.ts`, content: 'hi' })
   await edit($, `${ROOT}/src/other.ts`)
   await finish($, 'turn-1')
-  expect(filesLines()).toEqual(['files hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗'])
+  expect(filesLines()).toEqual(['files hit 2/3 · lib/c.ts ✗'])
   expect(await lastFilesBet(data)).toEqual({ said: ['src/a.ts', 'src/b.ts', 'lib/c.ts'], hit: ['src/a.ts', 'src/b.ts'] })
 })
 
