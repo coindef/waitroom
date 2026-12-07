@@ -271,8 +271,9 @@ clock hit · said 2m · took 1m 41s
 A hit is within 25% of the time the turn took, or within 10 seconds when that
 is wider: a 2m turn is a hit for anything from 1m 30s to 2m 30s, and a 20s turn
 for anything from 10s to 30s. Times are whole seconds, as in `45s`, `1m 41s`
-or `12m`. If you interrupt the turn, the line is `turn interrupted · no score`
-and the bet isn't scored. With no bet, nothing is printed.
+or `12m`. If you interrupt the turn, or the turn ends on an API error or
+quota limit, the line is `turn interrupted · no score` and the bet isn't
+scored. With no bet, nothing is printed.
 
 Anything else, such as `1m 30s` with a space, `2m60s`, `0m5s`, `2m0s`, `1.5m` or a bare `90`, gets
 `/clock <time> · like 45s, 2m or 1m30s · 5s to 60m`, and any bet already
@@ -333,7 +334,7 @@ you fix or delete that file by hand. Installed from GitHub
 
 ```
 claude plugin validate .     # manifest and hooks, as the engine reads them
-claude plugin test .         # 312 tests
+claude plugin test .         # 318 tests
 ```
 
 The scoring lives in `hooks/bet.ts` with no engine dependency and is tested

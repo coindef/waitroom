@@ -75,6 +75,7 @@ import {
   clockRevealLine,
   INTERRUPTED_LINE,
   isClockOpen,
+  isClockVoided,
   parseClockBet,
   scoreClockBet,
 } from './clock'
@@ -574,6 +575,24 @@ const placeFilesBet = async ($: EngineInterface, args: unknown): Promise<string>
 }
 
 /**
+ * When `BET_ON_YOUR_AGENT_HOOK_LOG` is a path, append the raw hook payload
+ * there as one JSON line. Off by default. The path must sit outside the
+ * plugin store; this is only for capturing a real turn.complete or
+ * StopFailure shape after a quota reset. A failed write is ignored.
+ */
+const maybeLogHookEvent = async ($: EngineInterface, payload: unknown): Promise<void> => {
+  const path = await $.env.get('BET_ON_YOUR_AGENT_HOOK_LOG')
+  if (path === undefined || path === '') return
+  let prior = ''
+  try {
+    prior = await $.fs.read(path)
+  } catch {
+    prior = ''
+  }
+  await $.fs.write(path, `${prior}${JSON.stringify(payload)}\n`)
+}
+
+/**
  * This turn's `/clock` bet, scored against the time the turn took and
  * printed. Undefined when there was none, and on an interrupted turn, which
  * says it scores nothing. Never throws: a turn always ends, and its record is
@@ -582,11 +601,11 @@ const placeFilesBet = async ($: EngineInterface, args: unknown): Promise<string>
 const settleClockBet = (
   $: EngineInterface,
   bet: OpenBet,
-  e: { durationMs: number; isAborted: boolean },
+  e: { durationMs: number; isAborted: boolean; reason?: string },
 ): ClockBet | undefined => {
   if (bet.clockSaidMs === undefined) return undefined
   try {
-    if (e.isAborted) {
+    if (isClockVoided(e)) {
       $.ui.log(INTERRUPTED_LINE)
 
       return undefined
@@ -981,8 +1000,26 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // Opt-in only: writes the classic stdin when BET_ON_YOUR_AGENT_HOOK_LOG is set.
+  // Settlement is on turn.complete (`reason === 'error'`), not here: the real
+  // StopFailure shape on a quota turn has not been captured yet.
+  on('classic.StopFailure', async ($, e, next) => {
+    try {
+      await maybeLogHookEvent($, e)
+    } catch {
+      // Capture is optional.
+    }
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    try {
+      await maybeLogHookEvent($, e)
+    } catch {
+      // Capture is optional; settlement still runs.
+    }
     if (e.agentId !== undefined) return done
 
     await noteWorktreeFiles($)

@@ -30,7 +30,7 @@ const ran = (stdout: string, exitCode = 0) => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
 })
 
-const engineBottom = (on: On, entries: Record<string, unknown> = {}) => {
+const engineBottom = (on: On, entries: Record<string, unknown> = {}, opts: { hookLog?: string } = {}) => {
   // Starts at 0. A turn that starts at 0 still has a start.
   const time = mock.clock(on)
   const data: Record<string, unknown> = { extrasFrom: '1900-01-01', ...entries }
@@ -38,9 +38,24 @@ const engineBottom = (on: On, entries: Record<string, unknown> = {}) => {
   const logged: string[] = []
   const registered: unknown[] = []
   const writes: string[] = []
+  const hookLog: { text: string } = { text: '' }
   // No store file here: a repair must not go looking at the real store files.
-  on('env.get', ($, e) => ({ value: e.name === 'CLAUDE_CONFIG_DIR' ? '/tmp/bet-clock-flow' : undefined }))
+  on('env.get', ($, e) => {
+    if (e.name === 'CLAUDE_CONFIG_DIR') return { value: '/tmp/bet-clock-flow' }
+    if (e.name === 'BET_ON_YOUR_AGENT_HOOK_LOG') return { value: opts.hookLog }
+
+    return { value: undefined }
+  })
   on('fs.exists', () => ({ value: false }))
+  on('fs.read', ($, e) => {
+    if (opts.hookLog !== undefined && e.path === opts.hookLog) return { value: hookLog.text }
+    throw new Error('ENOENT')
+  })
+  on('fs.write', ($, e) => {
+    if (opts.hookLog !== undefined && e.path === opts.hookLog) hookLog.text = e.text
+
+    return { value: undefined }
+  })
   on('session.root', () => ({ value: ROOT }))
   on('store.get', ($, e) => {
     if (state.failReads) throw new Error('EIO: store unreadable for a moment')
@@ -74,7 +89,7 @@ const engineBottom = (on: On, entries: Record<string, unknown> = {}) => {
   /** The bet-clock lines logged so far: the rest of the plugin's log is not under test here. */
   const clockLines = () => logged.filter(line => line.startsWith('clock ') || line === INTERRUPTED_LINE)
 
-  return { time, data, logged, registered, state, writes, clockLines }
+  return { time, data, logged, registered, state, writes, clockLines, hookLog }
 }
 
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
@@ -82,13 +97,18 @@ const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', i
 const begin = ($: Engine, turnId: string, agentId?: string) =>
   $.turn.start({ text: 'fix the build', turnId, ...(agentId === undefined ? {} : { agentId }) } as never)
 
-const finish = ($: Engine, turnId: string, durationMs: number, extra: { agentId?: string; isAborted?: boolean } = {}) =>
+const finish = (
+  $: Engine,
+  turnId: string,
+  durationMs: number,
+  extra: { agentId?: string; isAborted?: boolean; reason?: 'answer' | 'aborted' | 'error' | 'refusal' } = {},
+) =>
   $.turn.complete({
     turnId,
     answer: 'done',
     durationMs,
     isAborted: extra.isAborted ?? false,
-    reason: extra.isAborted === true ? 'aborted' : 'answer',
+    reason: extra.reason ?? (extra.isAborted === true ? 'aborted' : 'answer'),
     ...(extra.agentId === undefined ? {} : { agentId: extra.agentId }),
   } as never)
 
@@ -392,6 +412,60 @@ test('the bet after an interrupted turn starts fresh', async ($, on) => {
   await begin($, 'turn-2')
   await finish($, 'turn-2', 2 * MINUTE)
   expect(clockLines()).toEqual([INTERRUPTED_LINE])
+})
+
+test('a turn that ends on an API error or quota limit voids the clock bet, as an interrupt does', async ($, on) => {
+  // Fixture: tests/fixtures/quota-turn-2.1.337.json — sanitized assistant
+  // entry from the real 2.1.337 UX transcript (isApiErrorMessage, error
+  // rate_limit, apiError usage_limit_reached). Hook stdin was not recorded.
+  // The finish payload is inferred from 2.1.319 and 2.1.337 typings:
+  // reason 'error', isAborted false, durationMs 0 (the screen showed took 0s).
+  const { data, clockLines } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'error', isAborted: false })
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+  const turn = lastTurn(data)
+  expect(turn?.isAborted).toBe(false)
+  expect(turn !== undefined && 'clockBet' in turn).toBe(false)
+  expect(await lastClockBet(data)).toBeUndefined()
+})
+
+test('the bet after an API-error turn starts fresh', async ($, on) => {
+  const { clockLines } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'error', isAborted: false })
+  await begin($, 'turn-2')
+  await finish($, 'turn-2', MINUTE)
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+})
+
+test('a 0s answered turn still scores: duration is not the error signal', async ($, on) => {
+  const { data, clockLines } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'answer', isAborted: false })
+  expect(clockLines()).toEqual(['clock miss · said 59m 59s · took 0s'])
+  expect(await lastClockBet(data)).toEqual({ saidMs: 59 * MINUTE + 59 * SECOND, tookMs: 0, hit: false })
+})
+
+test('with BET_ON_YOUR_AGENT_HOOK_LOG set, the raw turn.complete payload is written outside the store', async ($, on) => {
+  const path = '/tmp/bet-clock-flow/hook-events.jsonl'
+  const { hookLog, writes, clockLines } = engineBottom(on, {}, { hookLog: path })
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'error', isAborted: false })
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+  expect(writes.includes(path)).toBe(false)
+  const lines = hookLog.text.trim().split('\n')
+  expect(lines).toHaveLength(1)
+  const payload = JSON.parse(lines[0] ?? '{}') as { reason?: string; isAborted?: boolean; durationMs?: number; turnId?: string }
+  expect(payload).toMatchObject({ reason: 'error', isAborted: false, durationMs: 0, turnId: 'turn-1' })
 })
 
 test("a subagent's turn neither starts the window again nor ends the bet", async ($, on) => {

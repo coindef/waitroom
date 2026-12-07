@@ -101,13 +101,19 @@ const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', i
 const begin = ($: Engine, turnId: string, agentId?: string) =>
   $.turn.start({ text: 'fix the build', turnId, ...(agentId === undefined ? {} : { agentId }) } as never)
 
-const finish = ($: Engine, turnId: string, extra: { agentId?: string; isAborted?: boolean } = {}) =>
+const finish = (
+  $: Engine,
+  turnId: string,
+  extra: { agentId?: string; isAborted?: boolean; reason?: 'answer' | 'aborted' | 'error' | 'refusal' } = {},
+) =>
   $.turn.complete({
     turnId,
     answer: 'done',
     durationMs: 1000,
     isAborted: extra.isAborted ?? false,
-    reason: 'answer',
+    // Existing interrupt tests pass only isAborted and keep reason 'answer',
+    // as they did before: /files does not key off reason.
+    reason: extra.reason ?? 'answer',
     ...(extra.agentId === undefined ? {} : { agentId: extra.agentId }),
   } as never)
 
@@ -500,5 +506,18 @@ test('an interrupted turn still reveals its bet, on a record kept as interrupted
   expect(filesLines()).toEqual(['files hit 1/2 · src/a.ts ✗ · src/b.ts ✓'])
   const turn = (data.turns as Record<string, unknown>[])[0]
   expect(turn?.isAborted).toBe(true)
+  expect(turn?.filesBet).toEqual({ said: ['src/a.ts', 'src/b.ts'], hit: ['src/b.ts'] })
+})
+
+test('a turn that ends on an API error still reveals its bet, the same line as before', async ($, on) => {
+  const { data, filesLines } = engineBottom(on)
+  await start($)
+  await begin($, 'turn-1')
+  await files($, 'src/a.ts src/b.ts')
+  await edit($, `${ROOT}/src/b.ts`)
+  await finish($, 'turn-1', { reason: 'error', isAborted: false })
+  expect(filesLines()).toEqual(['files hit 1/2 · src/a.ts ✗ · src/b.ts ✓'])
+  const turn = (data.turns as Record<string, unknown>[])[0]
+  expect(turn?.isAborted).toBe(false)
   expect(turn?.filesBet).toEqual({ said: ['src/a.ts', 'src/b.ts'], hit: ['src/b.ts'] })
 })

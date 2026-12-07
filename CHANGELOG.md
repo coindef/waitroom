@@ -6,6 +6,7 @@
 
 - **The `/clock` hit or miss is scored on the same whole seconds the Stop line shows.** The time the turn took is rounded to the nearest second once, and that number is used for both the verdict and the display. A turn of 34999ms that shows `took 35s` against `said 45s` is a hit, because they are 10 seconds apart, which is the floor. Before, that case was scored in milliseconds and called a miss. A new test covers rounding at x.499s and x.5s against the 25% band and the 10s floor.
 - **`/clock 1m30s` only takes minutes then 1s to 59s.** `2m60s`, `0m5s` and `2m0s` now get the usage line; write `3m`, `5s` or `2m` instead. Plain `45s`, `2m`, and the 5s to 60m bounds are unchanged.
+- **A turn that ends on an API error or quota limit voids the `/clock` bet, as an interrupt does.** It prints `turn interrupted · no score` and keeps no score, so the bet does not carry to the next turn. The hook uses Claude Code's own `reason: 'error'` on `turn.complete`, not the time the turn took. `/files` still reveals on an error turn, as it did. To capture a real hook payload after a quota reset, set `BET_ON_YOUR_AGENT_HOOK_LOG` to a file path in an isolated `CLAUDE_CONFIG_DIR`; the hook appends JSON lines there, never to the bet store. Off by default.
 
 ### bet-on-your-agent 0.8.0
 

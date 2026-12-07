@@ -18,6 +18,7 @@ import {
   hitWindowSeconds,
   INTERRUPTED_LINE,
   isClockOpen,
+  isClockVoided,
   MAX_CLOCK_MS,
   MIN_CLOCK_MS,
   parseClockBet,
@@ -315,4 +316,11 @@ test('in a narrow terminal the stop line is cut to the width, an ellipsis last',
     expect(cut.startsWith('c')).toBe(true)
     expect(cut.includes(' …')).toBe(false)
   }
+})
+
+test('a user interrupt or an API error voids the clock bet; a 0s answered turn does not', () => {
+  expect(isClockVoided({ isAborted: true, reason: 'aborted' })).toBe(true)
+  expect(isClockVoided({ isAborted: false, reason: 'error' })).toBe(true)
+  expect(isClockVoided({ isAborted: false, reason: 'answer' })).toBe(false)
+  expect(isClockVoided({ isAborted: false, reason: 'refusal' })).toBe(false)
 })

@@ -46,6 +46,17 @@ export const CLOCK_CLOSED_LINE = `bets closed · ${asClockTime(CLOCK_WINDOW_MS)}
 
 export const INTERRUPTED_LINE = 'turn interrupted · no score'
 
+/**
+ * Whether this turn voids the `/clock` bet instead of scoring it.
+ *
+ * A user interrupt sets `isAborted` (the typings set that only when
+ * `reason` is `aborted`). An API or quota error ends the turn with
+ * `reason` `error` and `isAborted` false, on both 2.1.319 and 2.1.337.
+ * Duration is not a signal: a turn that answers in 0s still scores.
+ */
+export const isClockVoided = (e: { isAborted?: boolean; reason?: string }): boolean =>
+  e.isAborted === true || e.reason === 'error'
+
 export const clockAcceptedLine = (saidMs: number): string =>
   `clock set · ${asClockTime(saidMs)} · revealed when Claude stops`
 
