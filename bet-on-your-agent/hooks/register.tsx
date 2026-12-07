@@ -67,7 +67,16 @@ import {
   undoVerdict,
   VERDICT_CHROME,
 } from './bet'
-import { acceptedLine, changedPaths, CLOSED_LINE, parseFilesBet, revealLine, scoreFilesBet, USAGE } from './files'
+import {
+  acceptedLine,
+  changedPaths,
+  CLOSED_LINE,
+  editLanded,
+  parseFilesBet,
+  revealLine,
+  scoreFilesBet,
+  USAGE,
+} from './files'
 
 const PANE = 'bet-on-your-agent'
 const DAILY_CHALLENGE_STORE_KEY = 'dailyChallenges'
@@ -793,30 +802,24 @@ export const register: Register = (on, options) => {
   // One hook per tool so `e` narrows to that tool's own input.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) {
-      await noteFile($, e.file_path)
-      await noteEdit($, e.file_path)
-    }
+    if (!ran.deny && !ran.isError) await noteFile($, e.file_path)
+    if (editLanded(ran)) await noteEdit($, e.file_path)
 
     return ran
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) {
-      await noteFile($, e.file_path)
-      await noteEdit($, e.file_path)
-    }
+    if (!ran.deny && !ran.isError) await noteFile($, e.file_path)
+    if (editLanded(ran)) await noteEdit($, e.file_path)
 
     return ran
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) {
-      await noteFile($, e.notebook_path)
-      await noteEdit($, e.notebook_path)
-    }
+    if (!ran.deny && !ran.isError) await noteFile($, e.notebook_path)
+    if (editLanded(ran)) await noteEdit($, e.notebook_path)
 
     return ran
   }).catch(($, e, next) => next(e))

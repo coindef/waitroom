@@ -106,6 +106,14 @@ export const changedPaths = (edited: readonly string[], root: string | undefined
   return changed
 }
 
+/**
+ * Whether an edit tool's call landed: not denied, an empty reason included,
+ * and not reported as an error. Only then is its path a change, and only then
+ * does it close `/files`.
+ */
+export const editLanded = (ran: { deny?: string; isError?: true; result?: unknown }): boolean =>
+  ran.deny === undefined && ran.isError !== true
+
 /** The bet against what changed. A turn that changed nothing keeps the bet, unscored. */
 export const scoreFilesBet = (said: readonly string[], changed: readonly string[]): FilesBet => {
   if (changed.length === 0) return { said: [...said], hit: [], isUnscored: true }
@@ -113,10 +121,16 @@ export const scoreFilesBet = (said: readonly string[], changed: readonly string[
   return { said: [...said], hit: said.filter(path => changed.includes(path)) }
 }
 
-/** Terminal columns: wide characters take two. */
+/**
+ * Drawn two columns wide in many terminals: the lead's `●` and the marks.
+ * Counted as one, a reveal measured at 80 wrapped its last mark.
+ */
+const WIDE_MARKS = new Set(['●', '✓', '✗'])
+
+/** Terminal columns: wide characters and the marks take two. */
 const columnsOf = (text: string): number => {
   let columns = 0
-  for (const char of text) columns += (char.codePointAt(0) ?? 0) >= 0x2e80 ? 2 : 1
+  for (const char of text) columns += WIDE_MARKS.has(char) || (char.codePointAt(0) ?? 0) >= 0x2e80 ? 2 : 1
 
   return columns
 }

@@ -10,6 +10,7 @@ import {
   acceptedLine,
   changedPaths,
   CLOSED_LINE,
+  editLanded,
   LINE_COLUMNS,
   LOG_LEAD,
   MAX_PATHS,
@@ -139,11 +140,21 @@ test('the reveal names every path with its mark', () => {
 
 const long = (name: string) => `src/handlers/${name}.ts`
 
+/**
+ * Terminal columns as the test counts them, apart from the module's own count:
+ * `●`, `✓` and `✗` draw two columns wide in many terminals, everything else here one.
+ */
+const cols = (text: string): number => [...text].reduce((sum, char) => sum + ('●✓✗'.includes(char) ? 2 : 1), 0)
+
+test('the lead is 22 columns: its ● is two wide', () => {
+  expect(cols(LOG_LEAD)).toBe(22)
+})
+
 test('past 80 columns the reveal lists only the misses', () => {
   const bet = { said: [long('auth'), long('users'), long('billing')], hit: [long('auth'), long('users')] }
   const line = revealLine(bet)
   expect(line).toBe(`files hit 2/3 · ${long('billing')} ✗`)
-  expect([...(LOG_LEAD + line)].length <= LINE_COLUMNS).toBe(true)
+  expect(cols(LOG_LEAD + line) <= LINE_COLUMNS).toBe(true)
 })
 
 test('a long full hit is the count alone', () => {
@@ -156,19 +167,61 @@ test('misses that still do not fit are cut to the width with an ellipsis', () =>
   const line = revealLine(bet)
   expect(line.startsWith('files hit 0/3 · src/handlers/auth.ts ✗ · ')).toBe(true)
   expect(line.endsWith('…')).toBe(true)
-  expect([...(LOG_LEAD + line)].length).toBe(LINE_COLUMNS)
+  expect(cols(LOG_LEAD + line) <= LINE_COLUMNS).toBe(true)
+  expect(cols(LOG_LEAD + line) >= LINE_COLUMNS - 1).toBe(true)
 })
 
-test('a line that fits at 80 columns, lead included, is left whole', () => {
-  // 21 columns of lead plus 59 of text is exactly 80.
-  const path = 'x'.repeat(59 - 'files hit 1/1 · '.length - ' ✓'.length)
-  const line = revealLine({ said: [path], hit: [path] })
-  expect([...(LOG_LEAD + line)].length).toBe(LINE_COLUMNS)
+/** One path bet and hit, sized so the line with its lead is `total` columns. */
+const oneHitAt = (total: number) => {
+  const path = 'x'.repeat(total - cols(LOG_LEAD) - cols('files hit 1/1 · ') - cols(' ✓'))
+
+  return { path, line: revealLine({ said: [path], hit: [path] }) }
+}
+
+test('a full reveal at 79 columns, ● and ✓ counted two wide, is left whole', () => {
+  const { path, line } = oneHitAt(79)
   expect(line).toBe(`files hit 1/1 · ${path} ✓`)
+  expect(cols(LOG_LEAD + line)).toBe(79)
 })
 
-test('one column past 80, lead included, drops to the misses', () => {
-  const path = 'x'.repeat(59 - 'files hit 1/1 · '.length - ' ✓'.length + 1)
-  expect(revealLine({ said: [path], hit: [path] })).toBe('files hit 1/1')
-  expect(revealLine({ said: [path], hit: [] })).toBe(`files hit 0/1 · ${path.slice(0, 59 - 'files hit 0/1 · '.length - 1)}…`)
+test('a full reveal at exactly 80 columns is left whole', () => {
+  const { path, line } = oneHitAt(80)
+  expect(line).toBe(`files hit 1/1 · ${path} ✓`)
+  expect(cols(LOG_LEAD + line)).toBe(80)
+})
+
+test('a full reveal at 81 columns drops to the count and the misses', () => {
+  expect(oneHitAt(81).line).toBe('files hit 1/1')
+})
+
+test('a miss at the 80-column edge: 80 kept whole, 81 cut', () => {
+  const at = (total: number) => 'y'.repeat(total - cols(LOG_LEAD) - cols('files hit 0/1 · ') - cols(' ✗'))
+  const fits = at(80)
+  expect(revealLine({ said: [fits], hit: [] })).toBe(`files hit 0/1 · ${fits} ✗`)
+  const over = revealLine({ said: [at(81)], hit: [] })
+  expect(over.endsWith('…')).toBe(true)
+  expect(cols(LOG_LEAD + over) <= LINE_COLUMNS).toBe(true)
+})
+
+test('a short-path reveal that counts 78 by characters but 82 by columns lists only the miss', () => {
+  // Three marks and the lead's ● add four columns past the character count,
+  // so `src/miss.ts ✗` would have wrapped onto a second row.
+  const bet = { said: ['src/a.ts', 'lib/b/c.ts', 'src/miss.ts'], hit: ['src/a.ts', 'lib/b/c.ts'] }
+  const whole = 'files hit 2/3 · src/a.ts ✓ · lib/b/c.ts ✓ · src/miss.ts ✗'
+  expect([...(LOG_LEAD + whole)].length).toBe(78)
+  expect(cols(LOG_LEAD + whole)).toBe(82)
+  expect(revealLine(bet)).toBe('files hit 2/3 · src/miss.ts ✗')
+})
+
+test("the issue's own example still fits whole", () => {
+  const line = revealLine({ said: ['src/a.ts', 'src/b.ts', 'lib/c.ts'], hit: ['src/a.ts', 'src/b.ts'] })
+  expect(line).toBe('files hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗')
+  expect(cols(LOG_LEAD + line)).toBe(77)
+})
+
+test('an edit counts only when it landed: no deny, empty reason included, and no error', () => {
+  expect(editLanded({ result: {} })).toBe(true)
+  expect(editLanded({ deny: 'refused' })).toBe(false)
+  expect(editLanded({ deny: '' })).toBe(false)
+  expect(editLanded({ isError: true, result: 'old_string not found' })).toBe(false)
 })

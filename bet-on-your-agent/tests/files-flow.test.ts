@@ -75,10 +75,18 @@ const engineBottom = (on: On, options: Options = {}) => {
 
     return ran('')
   })
-  on('tool.call', { tool: 'Edit' }, ($, e) =>
-    e.file_path.endsWith('/denied.ts') ? { deny: 'denied for test' } : { result: {} as never },
+  on('tool.call', { tool: 'Edit' }, ($, e) => {
+    if (e.file_path.endsWith('/denied.ts')) return { deny: 'denied for test' }
+    // A deny whose reason is empty is still a deny.
+    if (e.file_path.endsWith('/blank-deny.ts')) return { deny: '' }
+    // The tool ran and reported an error, as core marks it.
+    if (e.file_path.endsWith('/failed.ts')) return { isError: true, result: 'old_string not found' } as never
+
+    return { result: {} as never }
+  })
+  on('tool.call', { tool: 'Write' }, ($, e) =>
+    e.file_path.endsWith('/failed.ts') ? ({ isError: true, result: 'EACCES' } as never) : { result: {} as never },
   )
-  on('tool.call', { tool: 'Write' }, () => ({ result: {} as never }))
   on('tool.call', { tool: 'NotebookEdit' }, () => ({ result: {} as never }))
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
 
@@ -224,6 +232,32 @@ test('a denied edit neither closes bets nor counts as a change', async ($, on) =
   expect(await files($, 'src/denied.ts src/a.ts')).toBe('2 files on the line · revealed when Claude stops')
   await finish($, 'turn-1')
   expect(filesLines()).toEqual([NO_EDITS_LINE])
+})
+
+test('an edit that failed, or was denied with an empty reason, is not a change and does not close bets', async ($, on) => {
+  const { data, filesLines } = engineBottom(on)
+  await start($)
+  await begin($, 'turn-1')
+  await files($, 'src/failed.ts')
+  await edit($, `${ROOT}/src/failed.ts`)
+  await $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/failed.ts`, content: 'hi' })
+  await edit($, `${ROOT}/src/blank-deny.ts`)
+  // Still open: none of those edits landed.
+  expect(await files($, 'src/failed.ts src/blank-deny.ts')).toBe('2 files on the line · revealed when Claude stops')
+  await finish($, 'turn-1')
+  expect(filesLines()).toEqual([NO_EDITS_LINE])
+  expect(await lastFilesBet(data)).toEqual({ said: ['src/failed.ts', 'src/blank-deny.ts'], hit: [], isUnscored: true })
+})
+
+test('a failed edit beside one that landed: only the landed one is a hit', async ($, on) => {
+  const { filesLines } = engineBottom(on)
+  await start($)
+  await begin($, 'turn-1')
+  await files($, 'src/failed.ts src/a.ts')
+  await edit($, `${ROOT}/src/failed.ts`)
+  await edit($, `${ROOT}/src/a.ts`)
+  await finish($, 'turn-1')
+  expect(filesLines()).toEqual(['files hit 1/2 · src/failed.ts ✗ · src/a.ts ✓'])
 })
 
 test('a new /files before the first edit replaces the old bet', async ($, on) => {

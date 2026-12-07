@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### bet-on-your-agent 0.7.1
+
+- **A failed edit is not a changed file for `/files`.** An Edit, Write or NotebookEdit that reports an error, or that a hook denies, even with an empty reason, no longer counts toward `files hit N/M` and no longer closes bets. Before, a deny with an empty reason counted. A new test fails if the error check is removed.
+- **The `/files` reveal fits 80 columns in terminals that draw `●`, `✓` and `✗` two columns wide.** The width check now counts those three as two columns each. Before, a reveal with short paths could measure under 80 and still wrap its last mark, such as `src/miss.ts ✗`, onto a second row. Now that line lists only the misses after `files hit N/M`.
+
 ### bet-on-your-agent 0.7.0
 
 - **Bet on which files Claude changes this turn (bet-files).** `/files <path> [path] [path]` takes one to three repo paths while Claude works and doesn't interrupt the turn. It replies `3 files on the line · revealed when Claude stops`. A new `/files` replaces the bet until Claude's first Edit, Write or NotebookEdit. After that it replies `bets closed · Claude already started editing`. When the turn stops, one line such as `files hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗` marks each path, and past 80 columns it lists only the misses. A turn with no edits in the repo prints `Claude changed no files · no score`. Shell writes don't count yet. An empty bet, more than three paths, an absolute path or one outside the repo gets `/files <path> [path] [path] · up to 3 repo paths`. The result is saved on the turn's bet record, and the record reader returns it as `files`. The confidence bet, the file-count question and `/bet` are unchanged. With no bet, nothing is printed.
