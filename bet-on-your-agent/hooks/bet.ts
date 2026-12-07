@@ -625,7 +625,10 @@ export const report = (records: readonly TurnRecord[]): Report => {
   // a bucket the turn never earned.
   const filesBet = live.filter(one => one.saidFiles !== undefined && one.filesUnknown !== true)
   const bonusBet = live.filter(
-    one => one.saidBonus !== undefined && (one.bonusDim !== 'files' || one.filesUnknown !== true),
+    one =>
+      one.saidBonus !== undefined &&
+      one.bonusActual !== undefined &&
+      (one.bonusDim !== 'files' || one.filesUnknown !== true),
   )
   const owed = records.filter(isOwed).length
 

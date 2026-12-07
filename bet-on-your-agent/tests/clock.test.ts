@@ -13,15 +13,17 @@ import {
   CLOCK_WINDOW_MS,
   clockAcceptedLine,
   clockRevealLine,
-  HIT_FLOOR_MS,
+  HIT_FLOOR_SECONDS,
   HIT_SHARE,
-  hitWindowMs,
+  hitWindowSeconds,
   INTERRUPTED_LINE,
   isClockOpen,
+  isClockVoided,
   MAX_CLOCK_MS,
   MIN_CLOCK_MS,
   parseClockBet,
   scoreClockBet,
+  secondsOf,
 } from '../hooks/clock'
 import { LOG_LEAD, lineBudget } from '../hooks/files'
 
@@ -95,6 +97,36 @@ test('any other shape of time is no bet either', () => {
   expect(parseClockBet(['45s'])).toBeUndefined()
 })
 
+test('minutes then seconds takes 1s to 59s past a minute or more', () => {
+  expect(parseClockBet('1m1s')).toBe(61 * SECOND)
+  expect(parseClockBet('1m59s')).toBe(119 * SECOND)
+  expect(parseClockBet('59m59s')).toBe(60 * MINUTE - SECOND)
+})
+
+test('2m60s is no bet: sixty seconds is the next minute, written 3m', () => {
+  expect(parseClockBet('2m60s')).toBeUndefined()
+  expect(parseClockBet('1m60s')).toBeUndefined()
+  expect(parseClockBet('3m')).toBe(3 * MINUTE)
+})
+
+test('1m90s is no bet: the seconds stop at 59, so it is written 2m30s', () => {
+  expect(parseClockBet('1m90s')).toBeUndefined()
+  expect(parseClockBet('2m30s')).toBe(150 * SECOND)
+})
+
+test('2m0s is no bet: on the minute it is written 2m', () => {
+  expect(parseClockBet('2m0s')).toBeUndefined()
+  expect(parseClockBet('2m00s')).toBeUndefined()
+  expect(parseClockBet('60m0s')).toBeUndefined()
+  expect(parseClockBet('2m')).toBe(2 * MINUTE)
+})
+
+test('0m5s is no bet: with no minutes it is written 5s', () => {
+  expect(parseClockBet('0m5s')).toBeUndefined()
+  expect(parseClockBet('0m45s')).toBeUndefined()
+  expect(parseClockBet('5s')).toBe(5 * SECOND)
+})
+
 test('a time reads as 45s, 1m 41s or 12m: whole seconds, never a decimal', () => {
   expect(asClockTime(45 * SECOND)).toBe('45s')
   expect(asClockTime(101 * SECOND)).toBe('1m 41s')
@@ -138,15 +170,16 @@ test('a turn whose start was never noted takes no bet once it runs', () => {
 
 test('a hit is within a quarter of the actual time: took 2m, said 1m 30s to 2m 30s', () => {
   expect(HIT_SHARE).toBe(0.25)
-  expect(hitWindowMs(2 * MINUTE)).toBe(30 * SECOND)
+  expect(hitWindowSeconds(120)).toBe(30)
   expect(scoreClockBet(90 * SECOND, 2 * MINUTE)).toEqual({ saidMs: 90 * SECOND, tookMs: 2 * MINUTE, hit: true })
   expect(scoreClockBet(150 * SECOND, 2 * MINUTE)).toEqual({ saidMs: 150 * SECOND, tookMs: 2 * MINUTE, hit: true })
   expect(scoreClockBet(2 * MINUTE, 2 * MINUTE).hit).toBe(true)
 })
 
-test('one millisecond past a quarter of the actual time is a miss', () => {
-  expect(scoreClockBet(89_999, 2 * MINUTE)).toEqual({ saidMs: 89_999, tookMs: 2 * MINUTE, hit: false })
-  expect(scoreClockBet(150_001, 2 * MINUTE).hit).toBe(false)
+test('one second past a quarter of the actual time is a miss, and one millisecond is not', () => {
+  // 89.999s reads 1m 30s and 150.001s reads 2m 30s: right on the edge, as the line shows them.
+  expect(scoreClockBet(89_999, 2 * MINUTE)).toEqual({ saidMs: 89_999, tookMs: 2 * MINUTE, hit: true })
+  expect(scoreClockBet(150_001, 2 * MINUTE).hit).toBe(true)
   expect(scoreClockBet(89 * SECOND, 2 * MINUTE).hit).toBe(false)
   expect(scoreClockBet(151 * SECOND, 2 * MINUTE).hit).toBe(false)
 })
@@ -159,8 +192,8 @@ test('the band is a quarter of the actual time, not of the guess', () => {
 })
 
 test('the band is never tighter than 10s: took 20s, said 10s to 30s', () => {
-  expect(HIT_FLOOR_MS).toBe(10 * SECOND)
-  expect(hitWindowMs(20 * SECOND)).toBe(10 * SECOND)
+  expect(HIT_FLOOR_SECONDS).toBe(10)
+  expect(hitWindowSeconds(20)).toBe(10)
   expect(scoreClockBet(30 * SECOND, 20 * SECOND)).toEqual({ saidMs: 30 * SECOND, tookMs: 20 * SECOND, hit: true })
   expect(scoreClockBet(10 * SECOND, 20 * SECOND).hit).toBe(true)
   // Off by 6s: past a quarter of 20s (5s), inside the 10s floor.
@@ -168,20 +201,83 @@ test('the band is never tighter than 10s: took 20s, said 10s to 30s', () => {
   expect(scoreClockBet(14 * SECOND, 20 * SECOND).hit).toBe(true)
 })
 
-test('one millisecond past the 10s floor is a miss', () => {
-  expect(scoreClockBet(30_001, 20 * SECOND)).toEqual({ saidMs: 30_001, tookMs: 20 * SECOND, hit: false })
-  expect(scoreClockBet(9_999, 20 * SECOND).hit).toBe(false)
+test('one second past the 10s floor is a miss, and one millisecond is not', () => {
+  // 30.001s reads 30s and 9.999s reads 10s: right on the floor, as the line shows them.
+  expect(scoreClockBet(30_001, 20 * SECOND)).toEqual({ saidMs: 30_001, tookMs: 20 * SECOND, hit: true })
+  expect(scoreClockBet(9_999, 20 * SECOND).hit).toBe(true)
   expect(scoreClockBet(31 * SECOND, 20 * SECOND).hit).toBe(false)
   expect(scoreClockBet(9 * SECOND, 20 * SECOND).hit).toBe(false)
 })
 
 test('the floor holds up to 40s, where a quarter takes over', () => {
-  expect(hitWindowMs(0)).toBe(10 * SECOND)
-  expect(hitWindowMs(39_999)).toBe(10 * SECOND)
-  expect(hitWindowMs(40 * SECOND)).toBe(10 * SECOND)
-  expect(hitWindowMs(40_004)).toBe(10_001)
-  expect(hitWindowMs(44 * SECOND)).toBe(11 * SECOND)
-  expect(hitWindowMs(60 * MINUTE)).toBe(15 * MINUTE)
+  expect(hitWindowSeconds(0)).toBe(10)
+  expect(hitWindowSeconds(39)).toBe(10)
+  expect(hitWindowSeconds(40)).toBe(10)
+  expect(hitWindowSeconds(41)).toBe(10.25)
+  expect(hitWindowSeconds(44)).toBe(11)
+  expect(hitWindowSeconds(60 * 60)).toBe(15 * 60)
+})
+
+test('a bet is scored on the whole seconds the stop line shows: took 34.999s reads 35s, 10s off a 45s bet', () => {
+  expect(secondsOf(34_999)).toBe(35)
+  const bet = scoreClockBet(45 * SECOND, 34_999)
+  // By the milliseconds it was 10.001s off, past the floor. The record keeps them as they were.
+  expect(bet).toEqual({ saidMs: 45 * SECOND, tookMs: 34_999, hit: true })
+  expect(clockRevealLine(bet)).toBe('clock hit · said 45s · took 35s')
+})
+
+test('said 30s at the 10s floor: took 20.499s or 19.5s reads 20s and hits, 19.499s reads 19s and misses', () => {
+  // To the nearest second: x.499s rounds down, x.5s up.
+  expect(secondsOf(20_499)).toBe(20)
+  expect(secondsOf(19_500)).toBe(20)
+  expect(secondsOf(19_499)).toBe(19)
+  expect(secondsOf(20_500)).toBe(21)
+  expect(clockRevealLine(scoreClockBet(30 * SECOND, 20_499))).toBe('clock hit · said 30s · took 20s')
+  expect(clockRevealLine(scoreClockBet(30 * SECOND, 19_500))).toBe('clock hit · said 30s · took 20s')
+  expect(clockRevealLine(scoreClockBet(30 * SECOND, 19_499))).toBe('clock miss · said 30s · took 19s')
+  // 20.5s reads 21s: 9s off.
+  expect(clockRevealLine(scoreClockBet(30 * SECOND, 20_500))).toBe('clock hit · said 30s · took 21s')
+})
+
+test('said under the time taken, the floor rounds the same way: said 10s, took 20.499s hits and 20.5s misses', () => {
+  expect(clockRevealLine(scoreClockBet(10 * SECOND, 20_499))).toBe('clock hit · said 10s · took 20s')
+  expect(clockRevealLine(scoreClockBet(10 * SECOND, 20_500))).toBe('clock miss · said 10s · took 21s')
+  expect(clockRevealLine(scoreClockBet(10 * SECOND, 19_499))).toBe('clock hit · said 10s · took 19s')
+  // The shortest bet: took 15.499s reads 15s, 10s off. 15.5s reads 16s, 11s off.
+  expect(clockRevealLine(scoreClockBet(5 * SECOND, 15_499))).toBe('clock hit · said 5s · took 15s')
+  expect(clockRevealLine(scoreClockBet(5 * SECOND, 15_500))).toBe('clock miss · said 5s · took 16s')
+})
+
+test('past 40s the band is a quarter of the seconds shown, not of the milliseconds', () => {
+  // Took 119.5s reads 2m. A quarter is 30s, and 2m 30s is 30s off: on the edge.
+  // By the milliseconds it was 30.5s off, past a quarter of 119.5s (29.875s).
+  expect(clockRevealLine(scoreClockBet(150 * SECOND, 119_500))).toBe('clock hit · said 2m 30s · took 2m')
+  // Took 119.499s reads 1m 59s. A quarter is 29.75s, and 2m 30s is 31s off.
+  expect(clockRevealLine(scoreClockBet(150 * SECOND, 119_499))).toBe('clock miss · said 2m 30s · took 1m 59s')
+  // Said under it: took 120.499s reads 2m, and 1m 30s is 30s off, a quarter of 2m.
+  // By the milliseconds it was 30.499s off, past a quarter of 120.499s (about 30.12s).
+  expect(clockRevealLine(scoreClockBet(90 * SECOND, 120_499))).toBe('clock hit · said 1m 30s · took 2m')
+  // Took 120.5s reads 2m 1s. A quarter is 30.25s, and 1m 30s is 31s off.
+  expect(clockRevealLine(scoreClockBet(90 * SECOND, 120_500))).toBe('clock miss · said 1m 30s · took 2m 1s')
+})
+
+test('the verdict always agrees with the times on the stop line, whatever the milliseconds under them', () => {
+  // Read back off the line, in whole seconds: a quarter of the time taken, never under 10s, the edge a hit.
+  const secondsIn = (time = ''): number => {
+    const [, minutes = '0', seconds = '0'] = /^(?:(\d+)m)? ?(?:(\d+)s)?$/.exec(time) ?? []
+
+    return Number(minutes) * 60 + Number(seconds)
+  }
+  for (const saidMs of [5 * SECOND, 30 * SECOND, 45 * SECOND, 90 * SECOND, 2 * MINUTE, 150 * SECOND]) {
+    for (let second = 0; second <= 4 * 60; second++) {
+      for (const tookMs of [0, 1, 499, 500, 501, 999].map(ms => second * SECOND + ms)) {
+        const line = clockRevealLine(scoreClockBet(saidMs, tookMs))
+        const [, verdict, said, took] = /^clock (hit|miss) · said (.+) · took (.+)$/.exec(line) ?? []
+        const off = Math.abs(secondsIn(said) - secondsIn(took))
+        expect(verdict).toBe(off <= Math.max(secondsIn(took) / 4, 10) ? 'hit' : 'miss')
+      }
+    }
+  }
 })
 
 test('the stop line fits 80 columns with its lead, for short times and long ones', () => {
@@ -220,4 +316,11 @@ test('in a narrow terminal the stop line is cut to the width, an ellipsis last',
     expect(cut.startsWith('c')).toBe(true)
     expect(cut.includes(' …')).toBe(false)
   }
+})
+
+test('a user interrupt or an API error voids the clock bet; a 0s answered turn does not', () => {
+  expect(isClockVoided({ isAborted: true, reason: 'aborted' })).toBe(true)
+  expect(isClockVoided({ isAborted: false, reason: 'error' })).toBe(true)
+  expect(isClockVoided({ isAborted: false, reason: 'answer' })).toBe(false)
+  expect(isClockVoided({ isAborted: false, reason: 'refusal' })).toBe(false)
 })

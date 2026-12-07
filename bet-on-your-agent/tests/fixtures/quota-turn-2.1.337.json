@@ -1,0 +1,37 @@
+{
+  "source": "UX session transcript, Claude Code 2.1.337, quota turn on PR #133. File: /tmp/wr133-h/cfg-337/projects/-tmp-wr133-h-cwd-w337/9a9a003a-2d3d-469c-929e-3c396665957e.jsonl line 47 (type=assistant). Hook stdin for turn.complete was not recorded.",
+  "type": "assistant",
+  "timestamp": "2026-12-07T04:14:23.597Z",
+  "version": "2.1.337",
+  "message": {
+    "model": "<synthetic>",
+    "role": "assistant",
+    "stop_reason": "stop_sequence",
+    "content": [
+      {
+        "type": "text",
+        "text": "You've hit your 5-hour limit \u00b7 resets 2am (America/New_York)"
+      }
+    ]
+  },
+  "apiError": "usage_limit_reached",
+  "apiErrorParams": {
+    "plan_limit_line": "You've hit your 5-hour limit \u00b7 resets 2am (America/New_York)",
+    "rate_limit_info": {
+      "status": "rejected",
+      "rateLimitType": "five_hour",
+      "overageStatus": "rejected"
+    }
+  },
+  "error": "rate_limit",
+  "isApiErrorMessage": true,
+  "apiErrorStatus": 429,
+  "apiErrorType": "rate_limit_error",
+  "failedResponseHadNoToolCall": true,
+  "inferredTurnComplete": {
+    "comment": "Inferred from Claude Code 2.1.319 and 2.1.337 typings (TurnCompleteReason), not from captured hook stdin. isAborted is true only when reason is aborted. An API error ends the turn with reason 'error'. UX screen showed took 0s, so durationMs rounded to 0.",
+    "reason": "error",
+    "isAborted": false,
+    "durationMs": 0
+  }
+}

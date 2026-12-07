@@ -30,7 +30,7 @@ const ran = (stdout: string, exitCode = 0) => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
 })
 
-const engineBottom = (on: On, entries: Record<string, unknown> = {}) => {
+const engineBottom = (on: On, entries: Record<string, unknown> = {}, opts: { hookLog?: string } = {}) => {
   // Starts at 0. A turn that starts at 0 still has a start.
   const time = mock.clock(on)
   const data: Record<string, unknown> = { extrasFrom: '1900-01-01', ...entries }
@@ -38,9 +38,26 @@ const engineBottom = (on: On, entries: Record<string, unknown> = {}) => {
   const logged: string[] = []
   const registered: unknown[] = []
   const writes: string[] = []
+  const fsWrites: string[] = []
+  const hookLog: { text: string } = { text: '' }
   // No store file here: a repair must not go looking at the real store files.
-  on('env.get', ($, e) => ({ value: e.name === 'CLAUDE_CONFIG_DIR' ? '/tmp/bet-clock-flow' : undefined }))
+  on('env.get', ($, e) => {
+    if (e.name === 'CLAUDE_CONFIG_DIR') return { value: '/tmp/bet-clock-flow' }
+    if (e.name === 'BET_ON_YOUR_AGENT_HOOK_LOG') return { value: opts.hookLog }
+
+    return { value: undefined }
+  })
   on('fs.exists', () => ({ value: false }))
+  on('fs.read', ($, e) => {
+    if (opts.hookLog !== undefined && e.path === opts.hookLog) return { value: hookLog.text }
+    throw new Error('ENOENT')
+  })
+  on('fs.write', ($, e) => {
+    fsWrites.push(e.path)
+    hookLog.text = e.text
+
+    return { value: undefined }
+  })
   on('session.root', () => ({ value: ROOT }))
   on('store.get', ($, e) => {
     if (state.failReads) throw new Error('EIO: store unreadable for a moment')
@@ -70,11 +87,12 @@ const engineBottom = (on: On, entries: Record<string, unknown> = {}) => {
   on('turn.complete', ($, e) => ({ text: e.answer }))
   on('process.run', ($, e) => (e.argv.join(' ').includes('--show-toplevel') ? ran(`${ROOT}\n`) : ran('')))
   on('tool.call', { tool: 'Edit' }, () => ({ result: {} as never }))
+  on('classic.StopFailure', () => ({}))
 
   /** The bet-clock lines logged so far: the rest of the plugin's log is not under test here. */
   const clockLines = () => logged.filter(line => line.startsWith('clock ') || line === INTERRUPTED_LINE)
 
-  return { time, data, logged, registered, state, writes, clockLines }
+  return { time, data, logged, registered, state, writes, fsWrites, clockLines, hookLog }
 }
 
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
@@ -82,13 +100,18 @@ const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', i
 const begin = ($: Engine, turnId: string, agentId?: string) =>
   $.turn.start({ text: 'fix the build', turnId, ...(agentId === undefined ? {} : { agentId }) } as never)
 
-const finish = ($: Engine, turnId: string, durationMs: number, extra: { agentId?: string; isAborted?: boolean } = {}) =>
+const finish = (
+  $: Engine,
+  turnId: string,
+  durationMs: number,
+  extra: { agentId?: string; isAborted?: boolean; reason?: 'answer' | 'aborted' | 'error' | 'refusal' } = {},
+) =>
   $.turn.complete({
     turnId,
     answer: 'done',
     durationMs,
     isAborted: extra.isAborted ?? false,
-    reason: extra.isAborted === true ? 'aborted' : 'answer',
+    reason: extra.reason ?? (extra.isAborted === true ? 'aborted' : 'answer'),
     ...(extra.agentId === undefined ? {} : { agentId: extra.agentId }),
   } as never)
 
@@ -199,7 +222,7 @@ test('an invalid /clock gets the usage line and keeps the bet already placed', a
   await start($)
   await begin($, 'turn-1')
   await clock($, '2m')
-  for (const args of ['', '1m 30s', '45', '0s', '4s', '61m', '3601s', '1.5m', '2m extra']) {
+  for (const args of ['', '1m 30s', '45', '0s', '4s', '61m', '3601s', '1.5m', '2m extra', '2m60s', '1m90s', '2m0s', '0m5s']) {
     expect(await clock($, args)).toBe(CLOCK_USAGE)
   }
   await finish($, 'turn-1', 2 * MINUTE)
@@ -334,6 +357,33 @@ test('a hit at the 10s floor, edge included, and a miss one second past it', asy
   ])
 })
 
+test('the bet is scored on the seconds the stop line shows, and the record keeps the milliseconds', async ($, on) => {
+  const { data, clockLines } = engineBottom(on)
+  await start($)
+  // Took 34.999s reads 35s, and 45s is 10s off: on the floor. By the milliseconds, 10.001s.
+  await begin($, 'turn-1')
+  await clock($, '45s')
+  await finish($, 'turn-1', 34_999)
+  // Took 19.5s reads 20s, and 30s is 10s off. Took 19.499s reads 19s: 11s off.
+  await begin($, 'turn-2')
+  await clock($, '30s')
+  await finish($, 'turn-2', 19_500)
+  await begin($, 'turn-3')
+  await clock($, '30s')
+  await finish($, 'turn-3', 19_499)
+  expect(clockLines()).toEqual([
+    'clock hit · said 45s · took 35s',
+    'clock hit · said 30s · took 20s',
+    'clock miss · said 30s · took 19s',
+  ])
+  const turns = data.turns as { clockBet?: unknown }[]
+  expect(turns.map(one => one.clockBet)).toEqual([
+    { saidMs: 45 * SECOND, tookMs: 34_999, hit: true },
+    { saidMs: 30 * SECOND, tookMs: 19_500, hit: true },
+    { saidMs: 30 * SECOND, tookMs: 19_499, hit: false },
+  ])
+})
+
 test('an interrupted turn says it scores nothing and keeps no clock entry', async ($, on) => {
   const { data, clockLines } = engineBottom(on)
   await start($)
@@ -365,6 +415,177 @@ test('the bet after an interrupted turn starts fresh', async ($, on) => {
   await begin($, 'turn-2')
   await finish($, 'turn-2', 2 * MINUTE)
   expect(clockLines()).toEqual([INTERRUPTED_LINE])
+})
+
+test('a turn that ends on an API error or quota limit voids the clock bet, as an interrupt does', async ($, on) => {
+  // Fixture: tests/fixtures/quota-turn-2.1.337.json — sanitized assistant
+  // entry from the real 2.1.337 UX transcript (isApiErrorMessage, error
+  // rate_limit, apiError usage_limit_reached). Hook stdin was not recorded.
+  // The finish payload is inferred from 2.1.319 and 2.1.337 typings:
+  // reason 'error', isAborted false, durationMs 0 (the screen showed took 0s).
+  const { data, clockLines } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'error', isAborted: false })
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+  const turn = lastTurn(data)
+  expect(turn?.isAborted).toBe(false)
+  expect(turn !== undefined && 'clockBet' in turn).toBe(false)
+  expect(await lastClockBet(data)).toBeUndefined()
+})
+
+test('the bet after an API-error turn starts fresh', async ($, on) => {
+  const { clockLines } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'error', isAborted: false })
+  await begin($, 'turn-2')
+  await finish($, 'turn-2', MINUTE)
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+})
+
+test('a 0s answered turn still scores: duration is not the error signal', async ($, on) => {
+  const { data, clockLines } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'answer', isAborted: false })
+  expect(clockLines()).toEqual(['clock miss · said 59m 59s · took 0s'])
+  expect(await lastClockBet(data)).toEqual({ saidMs: 59 * MINUTE + 59 * SECOND, tookMs: 0, hit: false })
+  // Bonus and daily still score on a 0s answered turn, as they did before.
+  const turn = lastTurn(data)
+  expect(turn?.bonusDim).toBe('duration')
+  expect(turn?.bonusActual).toBe('<30s')
+  const challenges = data.dailyChallenges as Record<string, unknown>[]
+  expect(challenges).toHaveLength(1)
+  expect(challenges[0]?.isNotTaken).toBe(true)
+})
+
+test('an API-error or quota turn does not score the bonus question or the daily challenge', async ($, on) => {
+  const { data, clockLines, logged } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await $.command.run({ command: 'files', args: 'src/a.ts', text: '/files src/a.ts' } as never)
+  await finish($, 'turn-1', 0, { reason: 'error', isAborted: false })
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+  expect(logged).toContain(NO_EDITS_LINE)
+  const turn = lastTurn(data)
+  expect(turn?.isAborted).toBe(false)
+  expect(turn !== undefined && 'clockBet' in turn).toBe(false)
+  expect(turn?.filesBet).toEqual({ said: ['src/a.ts'], hit: [], isUnscored: true })
+  expect(turn?.saidConfidence).toBeUndefined()
+  expect(turn?.bonusDim).toBe('duration')
+  expect(turn !== undefined && 'bonusActual' in turn).toBe(false)
+  expect(data.dailyChallenges).toBeUndefined()
+})
+
+test('a refusal still scores the bonus question and the daily challenge', async ($, on) => {
+  const { data, clockLines } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'refusal', isAborted: false })
+  expect(clockLines()).toEqual(['clock miss · said 59m 59s · took 0s'])
+  const turn = lastTurn(data)
+  expect(turn?.bonusDim).toBe('duration')
+  expect(turn?.bonusActual).toBe('<30s')
+  const challenges = data.dailyChallenges as Record<string, unknown>[]
+  expect(challenges).toHaveLength(1)
+  expect(challenges[0]?.isNotTaken).toBe(true)
+})
+
+const runTurnForHookLog = async ($: Engine) => {
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await $.turn.complete({
+    turnId: 'turn-1',
+    answer: 'secret answer text',
+    durationMs: 0,
+    isAborted: false,
+    reason: 'error',
+    transcript_path: '/tmp/transcript.jsonl',
+    cwd: '/repo',
+    last_assistant_message: "You've hit your 5-hour limit",
+    error: 'rate_limit',
+  } as never)
+}
+
+test('with the hook log unset, a turn writes no hook-log file', async ($, on) => {
+  const { hookLog, fsWrites, clockLines } = engineBottom(on)
+  await runTurnForHookLog($)
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+  expect(fsWrites).toEqual([])
+  expect(hookLog.text).toBe('')
+})
+
+for (const value of ['', '0', 'false', 'FALSE', 'off', ' no ']) {
+  test(`hook log env ${JSON.stringify(value)} writes nothing and creates no file`, async ($, on) => {
+    const { hookLog, fsWrites } = engineBottom(on, {}, { hookLog: value })
+    await runTurnForHookLog($)
+    expect(fsWrites).toEqual([])
+    expect(hookLog.text).toBe('')
+  })
+}
+
+test('a relative hook-log path writes nothing and creates no file', async ($, on) => {
+  const { hookLog, fsWrites } = engineBottom(on, {}, { hookLog: 'hook-events.jsonl' })
+  await runTurnForHookLog($)
+  expect(fsWrites).toEqual([])
+  expect(hookLog.text).toBe('')
+})
+
+test('an absolute hook-log path writes only the whitelisted fields, never the raw payload', async ($, on) => {
+  const path = '/tmp/bet-clock-flow/hook-events.jsonl'
+  const { hookLog, writes, fsWrites, clockLines } = engineBottom(on, {}, { hookLog: path })
+  await runTurnForHookLog($)
+  await $.classic.StopFailure({
+    hook_event_name: 'StopFailure',
+    error: 'rate_limit',
+    error_details: 'do not copy this',
+    last_assistant_message: 'secret assistant text',
+    cwd: '/repo',
+    transcript_path: '/tmp/transcript.jsonl',
+  } as never)
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+  expect(writes.includes(path)).toBe(false)
+  expect(fsWrites).toEqual([path, path])
+  const lines = hookLog.text.trim().split('\n')
+  expect(lines).toHaveLength(2)
+  const complete = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>
+  const failure = JSON.parse(lines[1] ?? '{}') as Record<string, unknown>
+  expect(complete.event).toBe('turn.complete')
+  expect(complete.reason).toBe('error')
+  expect(complete.isAborted).toBe(false)
+  expect(complete.durationMs).toBe(0)
+  expect(complete.error).toBe('rate_limit')
+  expect(typeof complete.timestamp).toBe('string')
+  expect(complete.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  expect(Array.isArray(complete.keys)).toBe(true)
+  expect(complete).not.toHaveProperty('answer')
+  expect(complete).not.toHaveProperty('transcript_path')
+  expect(complete).not.toHaveProperty('cwd')
+  expect(complete).not.toHaveProperty('last_assistant_message')
+  expect(complete).not.toHaveProperty('turnId')
+  expect(failure.event).toBe('classic.StopFailure')
+  expect(failure.error).toBe('rate_limit')
+  expect(failure).not.toHaveProperty('answer')
+  expect(failure).not.toHaveProperty('transcript_path')
+  expect(failure).not.toHaveProperty('cwd')
+  expect(failure).not.toHaveProperty('last_assistant_message')
+  expect(failure).not.toHaveProperty('error_details')
+})
+
+test('a hook log at the 256 KiB cap stops appending', async ($, on) => {
+  const path = '/tmp/bet-clock-flow/hook-events.jsonl'
+  const { hookLog, fsWrites } = engineBottom(on, {}, { hookLog: path })
+  hookLog.text = 'a'.repeat(256 * 1024)
+  await runTurnForHookLog($)
+  expect(hookLog.text).toBe('a'.repeat(256 * 1024))
+  expect(fsWrites).toEqual([])
 })
 
 test("a subagent's turn neither starts the window again nor ends the bet", async ($, on) => {

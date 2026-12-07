@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement } from 'claude-code'
 
+import { hookLogLine, hookLogPathOf, HOOK_LOG_MAX_BYTES, utf8Bytes } from './hook-log'
 import { REBUILT_NOTICE, repairPluginStore } from './store-file'
 import { TURNS_STORE_KEY } from './store-keys'
 
@@ -75,6 +76,7 @@ import {
   clockRevealLine,
   INTERRUPTED_LINE,
   isClockOpen,
+  isClockVoided,
   parseClockBet,
   scoreClockBet,
 } from './clock'
@@ -574,6 +576,33 @@ const placeFilesBet = async ($: EngineInterface, args: unknown): Promise<string>
 }
 
 /**
+ * When `BET_ON_YOUR_AGENT_HOOK_LOG` is an absolute path, append one
+ * whitelisted JSON line for this event. Off by default. A failed write,
+ * or a file already at 256 KiB, is ignored and does not break settlement.
+ */
+const maybeLogHookEvent = async (
+  $: EngineInterface,
+  event: 'turn.complete' | 'classic.StopFailure',
+  payload: unknown,
+): Promise<void> => {
+  try {
+    const path = hookLogPathOf(await $.env.get('BET_ON_YOUR_AGENT_HOOK_LOG'))
+    if (path === undefined) return
+    let prior = ''
+    try {
+      prior = await $.fs.read(path)
+    } catch {
+      prior = ''
+    }
+    if (utf8Bytes(prior) >= HOOK_LOG_MAX_BYTES) return
+    const timestamp = new Date(await $.clock.now()).toISOString()
+    await $.fs.write(path, `${prior}${JSON.stringify(hookLogLine(event, timestamp, payload))}\n`)
+  } catch {
+    // Capture is optional; settlement still runs.
+  }
+}
+
+/**
  * This turn's `/clock` bet, scored against the time the turn took and
  * printed. Undefined when there was none, and on an interrupted turn, which
  * says it scores nothing. Never throws: a turn always ends, and its record is
@@ -582,11 +611,11 @@ const placeFilesBet = async ($: EngineInterface, args: unknown): Promise<string>
 const settleClockBet = (
   $: EngineInterface,
   bet: OpenBet,
-  e: { durationMs: number; isAborted: boolean },
+  e: { durationMs: number; isAborted: boolean; reason?: string },
 ): ClockBet | undefined => {
   if (bet.clockSaidMs === undefined) return undefined
   try {
-    if (e.isAborted) {
+    if (isClockVoided(e)) {
       $.ui.log(INTERRUPTED_LINE)
 
       return undefined
@@ -981,8 +1010,18 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // Opt-in only: writes whitelisted metadata when BET_ON_YOUR_AGENT_HOOK_LOG
+  // is an absolute path. Settlement is on turn.complete (`reason === 'error'`),
+  // not here: the real StopFailure shape on a quota turn has not been captured yet.
+  on('classic.StopFailure', async ($, e, next) => {
+    await maybeLogHookEvent($, 'classic.StopFailure', e)
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    await maybeLogHookEvent($, 'turn.complete', e)
     if (e.agentId !== undefined) return done
 
     await noteWorktreeFiles($)
@@ -992,10 +1031,13 @@ export const register: Register = (on, options) => {
     const files = isThisTurn && !filesUnknown ? bet.files.length : 0
     const ask = isThisTurn ? shortAsk(bet.ask) : ''
     const dim = isThisTurn ? bet.bonusDim : undefined
+    const voided = isClockVoided(e)
     // A files bonus graded against a stand-in zero would be a right or wrong
     // answer the turn never earned. The other dimensions do not use the count.
+    // An interrupt or an API/quota error voids every bonus dimension the same
+    // way it voids /clock: no actual, neither a hit nor a miss.
     const bonusActual =
-      dim !== undefined && !(filesUnknown && dim === 'files')
+      !voided && dim !== undefined && !(filesUnknown && dim === 'files')
         ? bonusBucketOf(dim, dim === 'duration' ? e.durationMs : dim === 'files' ? files : bet.toolCalls)
         : undefined
     const sessionId = await sessionIdOf($)
@@ -1048,7 +1090,7 @@ export const register: Register = (on, options) => {
         // A write that throws leaves the challenge where it is. The turn above
         // is already saved, and the status line below still has to move on.
         const challengeDim = isThisTurn ? bet.dailyChallengeDim : undefined
-        if (challengeDim !== undefined && !e.isAborted) {
+        if (challengeDim !== undefined && !voided) {
           try {
             const challengeToday = localDateKey(await $.clock.now())
             const threshold = challengeThreshold(before, challengeDim)

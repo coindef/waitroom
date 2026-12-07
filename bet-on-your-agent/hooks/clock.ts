@@ -21,12 +21,18 @@ export const CLOCK_WINDOW_MS = 20 * 1000
 /** A hit is within this share of the time the turn took... */
 export const HIT_SHARE = 0.25
 
-/** ...or within this much, when that is wider. */
-export const HIT_FLOOR_MS = 10 * 1000
+/** ...or within this many seconds, when that is wider. */
+export const HIT_FLOOR_SECONDS = 10
+
+/**
+ * A time in the whole seconds it reads as, to the nearest: 34.999s is 35 and
+ * 20.5s is 21. Every line shows a time this way, and a bet is scored on it.
+ */
+export const secondsOf = (ms: number): number => Math.round(ms / 1000)
 
 /** `45s`, `1m 41s`, or `12m` on the minute: rounded to whole seconds, never a decimal. */
 export const asClockTime = (ms: number): string => {
-  const seconds = Math.round(ms / 1000)
+  const seconds = secondsOf(ms)
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
   const rest = seconds % 60
@@ -40,6 +46,19 @@ export const CLOCK_CLOSED_LINE = `bets closed · ${asClockTime(CLOCK_WINDOW_MS)}
 
 export const INTERRUPTED_LINE = 'turn interrupted · no score'
 
+/**
+ * Whether this turn voids the `/clock` bet instead of scoring it.
+ *
+ * A user interrupt sets `isAborted` (the typings set that only when
+ * `reason` is `aborted`). An API or quota error ends the turn with
+ * `reason` `error` and `isAborted` false, on both 2.1.319 and 2.1.337.
+ * Duration is not a signal: a turn that answers in 0s still scores.
+ * The bonus question and the daily challenge use this same check, for
+ * every dimension (duration, files, toolCalls).
+ */
+export const isClockVoided = (e: { isAborted?: boolean; reason?: string }): boolean =>
+  e.isAborted === true || e.reason === 'error'
+
 export const clockAcceptedLine = (saidMs: number): string =>
   `clock set · ${asClockTime(saidMs)} · revealed when Claude stops`
 
@@ -49,13 +68,18 @@ const TIME = /^(?:(\d+)m)?(?:(\d+)s)?$/i
 /**
  * The time a `/clock` names, in milliseconds, or undefined for the usage
  * line: anything but one whole number of seconds, of minutes, or minutes
- * then seconds, from 5s to 60m.
+ * then seconds, from 5s to 60m. Minutes then seconds is a minute or more,
+ * then 1s to 59s: `2m60s`, `2m0s` and `0m5s` are no bet, written `3m`, `2m`
+ * and `5s`.
  */
 export const parseClockBet = (args: unknown): number | undefined => {
   if (typeof args !== 'string') return undefined
-  const [, minutes, seconds] = TIME.exec(args.trim()) ?? []
-  if (minutes === undefined && seconds === undefined) return undefined
-  const ms = (Number(minutes ?? 0) * 60 + Number(seconds ?? 0)) * 1000
+  const [, m, s] = TIME.exec(args.trim()) ?? []
+  if (m === undefined && s === undefined) return undefined
+  const minutes = Number(m ?? 0)
+  const seconds = Number(s ?? 0)
+  if (m !== undefined && s !== undefined && (minutes < 1 || seconds < 1 || seconds > 59)) return undefined
+  const ms = (minutes * 60 + seconds) * 1000
 
   return ms >= MIN_CLOCK_MS && ms <= MAX_CLOCK_MS ? ms : undefined
 }
@@ -69,15 +93,23 @@ export const parseClockBet = (args: unknown): number | undefined => {
 export const isClockOpen = (startedAt: number | undefined, now: number): boolean =>
   startedAt !== undefined && now - startedAt < CLOCK_WINDOW_MS
 
-/** How far off a bet can be and still hit: a quarter of the time the turn took, never under 10s. */
-export const hitWindowMs = (tookMs: number): number => Math.max(HIT_SHARE * tookMs, HIT_FLOOR_MS)
+/**
+ * How far off a bet can be and still hit, in seconds, on a turn that took
+ * `tookSeconds` as the stop line shows it: a quarter of that, never under 10.
+ */
+export const hitWindowSeconds = (tookSeconds: number): number => Math.max(HIT_SHARE * tookSeconds, HIT_FLOOR_SECONDS)
 
-/** The bet against the time the turn took. Right on the edge of the band is a hit. */
-export const scoreClockBet = (saidMs: number, tookMs: number): ClockBet => ({
-  saidMs,
-  tookMs,
-  hit: Math.abs(saidMs - tookMs) <= hitWindowMs(tookMs),
-})
+/**
+ * The bet against the time the turn took, both in the whole seconds the stop
+ * line shows, so the line and the score agree: on a turn of 34.999s, `said
+ * 45s · took 35s` is a hit. Right on the edge of the band is a hit. The record
+ * keeps both times in milliseconds, as they were.
+ */
+export const scoreClockBet = (saidMs: number, tookMs: number): ClockBet => {
+  const took = secondsOf(tookMs)
+
+  return { saidMs, tookMs, hit: Math.abs(secondsOf(saidMs) - took) <= hitWindowSeconds(took) }
+}
 
 /**
  * The line printed when the turn stops, fitted to `lineBudget(columns)` with
