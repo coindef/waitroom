@@ -75,19 +75,19 @@ const engineBottom = (on: On, options: Options = {}) => {
 
     return ran('')
   })
-  on('tool.call', { tool: 'Edit' }, ($, e) => {
-    if (e.file_path.endsWith('/denied.ts')) return { deny: 'denied for test' }
+  /** How Edit, Write and NotebookEdit each answer a path, by its file name. */
+  const answerEdit = (path: string) => {
+    if (/\/denied\.\w+$/.test(path)) return { deny: 'denied for test' }
     // A deny whose reason is empty is still a deny.
-    if (e.file_path.endsWith('/blank-deny.ts')) return { deny: '' }
+    if (/\/blank-deny\.\w+$/.test(path)) return { deny: '' }
     // The tool ran and reported an error, as core marks it.
-    if (e.file_path.endsWith('/failed.ts')) return { isError: true, result: 'old_string not found' } as never
+    if (/\/failed\.\w+$/.test(path)) return { isError: true, result: 'old_string not found' } as never
 
     return { result: {} as never }
-  })
-  on('tool.call', { tool: 'Write' }, ($, e) =>
-    e.file_path.endsWith('/failed.ts') ? ({ isError: true, result: 'EACCES' } as never) : { result: {} as never },
-  )
-  on('tool.call', { tool: 'NotebookEdit' }, () => ({ result: {} as never }))
+  }
+  on('tool.call', { tool: 'Edit' }, ($, e) => answerEdit(e.file_path))
+  on('tool.call', { tool: 'Write' }, ($, e) => answerEdit(e.file_path))
+  on('tool.call', { tool: 'NotebookEdit' }, ($, e) => answerEdit(e.notebook_path))
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
 
   /** The bet-files lines logged so far: the rest of the plugin's log is not under test here. */
@@ -247,6 +247,33 @@ test('an edit that failed, or was denied with an empty reason, is not a change a
   await finish($, 'turn-1')
   expect(filesLines()).toEqual([NO_EDITS_LINE])
   expect(await lastFilesBet(data)).toEqual({ said: ['src/failed.ts', 'src/blank-deny.ts'], hit: [], isUnscored: true })
+})
+
+test("an edit that did not land is not in the turn's file count, from Edit, Write or NotebookEdit", async ($, on) => {
+  const { data } = engineBottom(on)
+  await start($)
+  await begin($, 'turn-1')
+  for (const name of ['denied', 'blank-deny', 'failed']) {
+    await edit($, `${ROOT}/src/${name}.ts`)
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/lib/${name}.ts`, content: 'hi' })
+    await $.tool.call({ tool: 'NotebookEdit', notebook_path: `${ROOT}/nb/${name}.ipynb`, new_source: 'print(1)' })
+  }
+  // Bets are still open, so none of the nine closed them as an edit would.
+  expect(await files($, 'src/a.ts')).toBe('1 file on the line · revealed when Claude stops')
+  await finish($, 'turn-1')
+  // Only noteFile adds to this count. A call to it outside editLanded counts these nine.
+  const stored = () => data.turns as Record<string, unknown>[]
+  expect(stored()[0]?.files).toBe(0)
+  expect(stored()[0]?.filesBucket).toBe('0')
+
+  // The same three tools, landed, are each counted once.
+  await begin($, 'turn-2')
+  await edit($, `${ROOT}/src/a.ts`)
+  await $.tool.call({ tool: 'Write', file_path: `${ROOT}/lib/b.ts`, content: 'hi' })
+  await $.tool.call({ tool: 'NotebookEdit', notebook_path: `${ROOT}/nb/c.ipynb`, new_source: 'print(1)' })
+  await finish($, 'turn-2')
+  expect(stored()[1]?.files).toBe(3)
+  expect(stored()[1]?.filesBucket).toBe('2-3')
 })
 
 test('a failed edit beside one that landed: only the landed one is a hit', async ($, on) => {

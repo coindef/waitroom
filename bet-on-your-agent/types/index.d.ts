@@ -104,6 +104,8 @@ export type TurnRecord = {
   bonusActual?: BonusBucket
   /** The turn's `/files` bet and its result; absent when there was none. */
   filesBet?: FilesBet
+  /** The turn's `/clock` bet and its result; absent when there was none, and on an interrupted turn. */
+  clockBet?: ClockBet
 }
 
 /**
@@ -117,6 +119,19 @@ export type FilesBet = {
   hit: string[]
   /** Set when Claude changed no files that turn: the bet is kept and not scored. */
   isUnscored?: true
+}
+
+/**
+ * A `/clock` bet (bet-clock) and how it came out, kept on the turn's record.
+ *
+ * `saidMs` is the time bet on and `tookMs` the time the turn took, both in
+ * milliseconds. `hit` is whether they were within a quarter of `tookMs` of
+ * each other, or within 10s when that is wider.
+ */
+export type ClockBet = {
+  saidMs: number
+  tookMs: number
+  hit: boolean
 }
 
 /** A yes/no guess, and what actually happened — the daily challenge's own shape, simpler than the main bet's because the outcome is read off the turn's own stats rather than a human verdict. */
@@ -219,6 +234,10 @@ export type OpenBet = {
   edited?: string[]
   /** Set at Claude's first edit of the turn: `/files` takes no bet after it. */
   isFilesClosed?: true
+  /** When this turn started, by `$.clock.now()`: `/clock` takes bets for its first 20s. */
+  startedAt?: number
+  /** The time this turn's `/clock` bet names, in milliseconds; absent until one is placed. */
+  clockSaidMs?: number
 }
 
 declare module 'claude-code' {
@@ -265,6 +284,8 @@ declare module 'claude-code' {
       sessionStartedAt: number | null
       /** A `/files` bet placed between turns, taken up by the next main turn; null when none waits. */
       pendingFilesBet: string[] | null
+      /** A `/clock` bet placed between turns, in milliseconds, taken up by the next main turn; null when none waits. */
+      pendingClockBet: number | null
     }
   }
 }

@@ -9,11 +9,10 @@
  * module's own read (`loadTurns` and `turnsToShow` in register.tsx).
  */
 
-import type { EngineInterface } from 'claude-code'
-
-import type { FilesBet, Rank, TurnRecord } from '../types'
+import type { ClockBet, FilesBet, Rank, TurnRecord } from '../types'
 import type { CalibrationRow } from './bet'
 import { isCalibrating, report } from './bet'
+import { MAX_CLOCK_MS, MIN_CLOCK_MS } from './clock'
 import { TURNS_STORE_KEY } from './store-keys'
 
 /** How a turn came out, by the person's own verdict: `1: Landed` or `2: Needed fixing`. */
@@ -30,6 +29,8 @@ export type BetCall = {
   outcome?: BetOutcome
   /** The turn's `/files` bet (bet-files) and how it came out; absent when there was none. */
   files?: FilesBet
+  /** The turn's `/clock` bet (bet-clock) and how it came out; absent when there was none, and on an interrupted turn. */
+  clock?: ClockBet
 }
 
 /**
@@ -80,9 +81,23 @@ const filesOf = (one: TurnRecord): FilesBet | undefined => {
   return { said: [...said], hit: [...hit], ...(isUnscored === true ? { isUnscored: true as const } : {}) }
 }
 
+const isTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+/** A copy of the stored `/clock` bet, or undefined when it is missing or not that shape. */
+const clockOf = (one: TurnRecord): ClockBet | undefined => {
+  const stored: unknown = one.clockBet
+  if (typeof stored !== 'object' || stored === null) return undefined
+  const { saidMs, tookMs, hit } = stored as Record<string, unknown>
+  if (!isTime(saidMs) || saidMs < MIN_CLOCK_MS || saidMs > MAX_CLOCK_MS) return undefined
+  if (!isTime(tookMs) || typeof hit !== 'boolean') return undefined
+
+  return { saidMs, tookMs, hit }
+}
+
 const callOf = (one: TurnRecord): BetCall => {
   const outcome = outcomeOf(one)
   const files = filesOf(one)
+  const clock = clockOf(one)
 
   return {
     turnId: one.turnId,
@@ -90,6 +105,7 @@ const callOf = (one: TurnRecord): BetCall => {
     ...(one.saidConfidence === undefined ? {} : { saidConfidence: one.saidConfidence }),
     ...(outcome === undefined ? {} : { outcome }),
     ...(files === undefined ? {} : { files }),
+    ...(clock === undefined ? {} : { clock }),
   }
 }
 
@@ -127,8 +143,11 @@ export const betRecordOf = (records: readonly TurnRecord[]): BetRecord => {
   }
 }
 
-/** All the reader takes of `$`: the store's `get`, and nothing that could write. */
-type StoreReader = { readonly store: Pick<EngineInterface['store'], 'get'> }
+/**
+ * All the reader takes of `$`: the store's one-key `get`, and nothing that
+ * could write. `$.store.get` also has a versioned form; the reader never uses it.
+ */
+type StoreReader = { readonly store: { readonly get: (key: string) => Promise<unknown> } }
 
 /**
  * The record as the store holds it now: no key yet is no turns.
