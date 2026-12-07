@@ -38,6 +38,7 @@ const engineBottom = (on: On, entries: Record<string, unknown> = {}, opts: { hoo
   const logged: string[] = []
   const registered: unknown[] = []
   const writes: string[] = []
+  const fsWrites: string[] = []
   const hookLog: { text: string } = { text: '' }
   // No store file here: a repair must not go looking at the real store files.
   on('env.get', ($, e) => {
@@ -52,7 +53,8 @@ const engineBottom = (on: On, entries: Record<string, unknown> = {}, opts: { hoo
     throw new Error('ENOENT')
   })
   on('fs.write', ($, e) => {
-    if (opts.hookLog !== undefined && e.path === opts.hookLog) hookLog.text = e.text
+    fsWrites.push(e.path)
+    hookLog.text = e.text
 
     return { value: undefined }
   })
@@ -85,11 +87,12 @@ const engineBottom = (on: On, entries: Record<string, unknown> = {}, opts: { hoo
   on('turn.complete', ($, e) => ({ text: e.answer }))
   on('process.run', ($, e) => (e.argv.join(' ').includes('--show-toplevel') ? ran(`${ROOT}\n`) : ran('')))
   on('tool.call', { tool: 'Edit' }, () => ({ result: {} as never }))
+  on('classic.StopFailure', () => ({}))
 
   /** The bet-clock lines logged so far: the rest of the plugin's log is not under test here. */
   const clockLines = () => logged.filter(line => line.startsWith('clock ') || line === INTERRUPTED_LINE)
 
-  return { time, data, logged, registered, state, writes, clockLines, hookLog }
+  return { time, data, logged, registered, state, writes, fsWrites, clockLines, hookLog }
 }
 
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
@@ -453,19 +456,95 @@ test('a 0s answered turn still scores: duration is not the error signal', async 
   expect(await lastClockBet(data)).toEqual({ saidMs: 59 * MINUTE + 59 * SECOND, tookMs: 0, hit: false })
 })
 
-test('with BET_ON_YOUR_AGENT_HOOK_LOG set, the raw turn.complete payload is written outside the store', async ($, on) => {
-  const path = '/tmp/bet-clock-flow/hook-events.jsonl'
-  const { hookLog, writes, clockLines } = engineBottom(on, {}, { hookLog: path })
+const runTurnForHookLog = async ($: Engine) => {
   await start($)
   await clock($, '59m59s')
   await begin($, 'turn-1')
-  await finish($, 'turn-1', 0, { reason: 'error', isAborted: false })
+  await $.turn.complete({
+    turnId: 'turn-1',
+    answer: 'secret answer text',
+    durationMs: 0,
+    isAborted: false,
+    reason: 'error',
+    transcript_path: '/tmp/transcript.jsonl',
+    cwd: '/repo',
+    last_assistant_message: "You've hit your 5-hour limit",
+    error: 'rate_limit',
+  } as never)
+}
+
+test('with the hook log unset, a turn writes no hook-log file', async ($, on) => {
+  const { hookLog, fsWrites, clockLines } = engineBottom(on)
+  await runTurnForHookLog($)
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+  expect(fsWrites).toEqual([])
+  expect(hookLog.text).toBe('')
+})
+
+for (const value of ['', '0', 'false', 'FALSE', 'off', ' no ']) {
+  test(`hook log env ${JSON.stringify(value)} writes nothing and creates no file`, async ($, on) => {
+    const { hookLog, fsWrites } = engineBottom(on, {}, { hookLog: value })
+    await runTurnForHookLog($)
+    expect(fsWrites).toEqual([])
+    expect(hookLog.text).toBe('')
+  })
+}
+
+test('a relative hook-log path writes nothing and creates no file', async ($, on) => {
+  const { hookLog, fsWrites } = engineBottom(on, {}, { hookLog: 'hook-events.jsonl' })
+  await runTurnForHookLog($)
+  expect(fsWrites).toEqual([])
+  expect(hookLog.text).toBe('')
+})
+
+test('an absolute hook-log path writes only the whitelisted fields, never the raw payload', async ($, on) => {
+  const path = '/tmp/bet-clock-flow/hook-events.jsonl'
+  const { hookLog, writes, fsWrites, clockLines } = engineBottom(on, {}, { hookLog: path })
+  await runTurnForHookLog($)
+  await $.classic.StopFailure({
+    hook_event_name: 'StopFailure',
+    error: 'rate_limit',
+    error_details: 'do not copy this',
+    last_assistant_message: 'secret assistant text',
+    cwd: '/repo',
+    transcript_path: '/tmp/transcript.jsonl',
+  } as never)
   expect(clockLines()).toEqual([INTERRUPTED_LINE])
   expect(writes.includes(path)).toBe(false)
+  expect(fsWrites).toEqual([path, path])
   const lines = hookLog.text.trim().split('\n')
-  expect(lines).toHaveLength(1)
-  const payload = JSON.parse(lines[0] ?? '{}') as { reason?: string; isAborted?: boolean; durationMs?: number; turnId?: string }
-  expect(payload).toMatchObject({ reason: 'error', isAborted: false, durationMs: 0, turnId: 'turn-1' })
+  expect(lines).toHaveLength(2)
+  const complete = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>
+  const failure = JSON.parse(lines[1] ?? '{}') as Record<string, unknown>
+  expect(complete.event).toBe('turn.complete')
+  expect(complete.reason).toBe('error')
+  expect(complete.isAborted).toBe(false)
+  expect(complete.durationMs).toBe(0)
+  expect(complete.error).toBe('rate_limit')
+  expect(typeof complete.timestamp).toBe('string')
+  expect(complete.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  expect(Array.isArray(complete.keys)).toBe(true)
+  expect(complete).not.toHaveProperty('answer')
+  expect(complete).not.toHaveProperty('transcript_path')
+  expect(complete).not.toHaveProperty('cwd')
+  expect(complete).not.toHaveProperty('last_assistant_message')
+  expect(complete).not.toHaveProperty('turnId')
+  expect(failure.event).toBe('classic.StopFailure')
+  expect(failure.error).toBe('rate_limit')
+  expect(failure).not.toHaveProperty('answer')
+  expect(failure).not.toHaveProperty('transcript_path')
+  expect(failure).not.toHaveProperty('cwd')
+  expect(failure).not.toHaveProperty('last_assistant_message')
+  expect(failure).not.toHaveProperty('error_details')
+})
+
+test('a hook log at the 256 KiB cap stops appending', async ($, on) => {
+  const path = '/tmp/bet-clock-flow/hook-events.jsonl'
+  const { hookLog, fsWrites } = engineBottom(on, {}, { hookLog: path })
+  hookLog.text = 'a'.repeat(256 * 1024)
+  await runTurnForHookLog($)
+  expect(hookLog.text).toBe('a'.repeat(256 * 1024))
+  expect(fsWrites).toEqual([])
 })
 
 test("a subagent's turn neither starts the window again nor ends the bet", async ($, on) => {

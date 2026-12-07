@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement } from 'claude-code'
 
+import { hookLogLine, hookLogPathOf, HOOK_LOG_MAX_BYTES, utf8Bytes } from './hook-log'
 import { REBUILT_NOTICE, repairPluginStore } from './store-file'
 import { TURNS_STORE_KEY } from './store-keys'
 
@@ -575,21 +576,30 @@ const placeFilesBet = async ($: EngineInterface, args: unknown): Promise<string>
 }
 
 /**
- * When `BET_ON_YOUR_AGENT_HOOK_LOG` is a path, append the raw hook payload
- * there as one JSON line. Off by default. The path must sit outside the
- * plugin store; this is only for capturing a real turn.complete or
- * StopFailure shape after a quota reset. A failed write is ignored.
+ * When `BET_ON_YOUR_AGENT_HOOK_LOG` is an absolute path, append one
+ * whitelisted JSON line for this event. Off by default. A failed write,
+ * or a file already at 256 KiB, is ignored and does not break settlement.
  */
-const maybeLogHookEvent = async ($: EngineInterface, payload: unknown): Promise<void> => {
-  const path = await $.env.get('BET_ON_YOUR_AGENT_HOOK_LOG')
-  if (path === undefined || path === '') return
-  let prior = ''
+const maybeLogHookEvent = async (
+  $: EngineInterface,
+  event: 'turn.complete' | 'classic.StopFailure',
+  payload: unknown,
+): Promise<void> => {
   try {
-    prior = await $.fs.read(path)
+    const path = hookLogPathOf(await $.env.get('BET_ON_YOUR_AGENT_HOOK_LOG'))
+    if (path === undefined) return
+    let prior = ''
+    try {
+      prior = await $.fs.read(path)
+    } catch {
+      prior = ''
+    }
+    if (utf8Bytes(prior) >= HOOK_LOG_MAX_BYTES) return
+    const timestamp = new Date(await $.clock.now()).toISOString()
+    await $.fs.write(path, `${prior}${JSON.stringify(hookLogLine(event, timestamp, payload))}\n`)
   } catch {
-    prior = ''
+    // Capture is optional; settlement still runs.
   }
-  await $.fs.write(path, `${prior}${JSON.stringify(payload)}\n`)
 }
 
 /**
@@ -1000,26 +1010,18 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // Opt-in only: writes the classic stdin when BET_ON_YOUR_AGENT_HOOK_LOG is set.
-  // Settlement is on turn.complete (`reason === 'error'`), not here: the real
-  // StopFailure shape on a quota turn has not been captured yet.
+  // Opt-in only: writes whitelisted metadata when BET_ON_YOUR_AGENT_HOOK_LOG
+  // is an absolute path. Settlement is on turn.complete (`reason === 'error'`),
+  // not here: the real StopFailure shape on a quota turn has not been captured yet.
   on('classic.StopFailure', async ($, e, next) => {
-    try {
-      await maybeLogHookEvent($, e)
-    } catch {
-      // Capture is optional.
-    }
+    await maybeLogHookEvent($, 'classic.StopFailure', e)
 
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    try {
-      await maybeLogHookEvent($, e)
-    } catch {
-      // Capture is optional; settlement still runs.
-    }
+    await maybeLogHookEvent($, 'turn.complete', e)
     if (e.agentId !== undefined) return done
 
     await noteWorktreeFiles($)
