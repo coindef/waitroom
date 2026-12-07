@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### bet-on-your-agent 0.7.1
+
+- **A failed edit is not a changed file for `/files`.** An Edit, Write or NotebookEdit that reports an error, or that a hook denies, even with an empty reason, no longer counts toward `files hit N/M` and no longer closes bets. Before, a deny with an empty reason counted. A new test fails if the error check is removed.
+- **The `/files` reveal fits the usable terminal width, which is 4 columns less than the window (76 on an 80-column terminal).** A live session on 0.7.1 still wrapped the short-path line at 80 through 83 columns and only sat on one row at 84. The hook now fits to `columns − 4`, or 76 when it has not seen the width. Claude Code draws `●`, `✓`, `✗` and `…` two columns wide in the transcript (a raw tmux pane draws them one wide), and the width check counts them that way. A line that still does not fit lists only the misses after `files hit N/M`. A cut stays one column inside that budget so the `…` line does not soft-wrap at a mid-dot (a 76-column cut still wrapped at 80 and sat on one row at 81), and no longer leaves a space before `…`.
+
 ### bet-on-your-agent 0.7.0
 
 - **Bet on which files Claude changes this turn (bet-files).** `/files <path> [path] [path]` takes one to three repo paths while Claude works and doesn't interrupt the turn. It replies `3 files on the line · revealed when Claude stops`. A new `/files` replaces the bet until Claude's first Edit, Write or NotebookEdit. After that it replies `bets closed · Claude already started editing`. When the turn stops, one line such as `files hit 2/3 · src/a.ts ✓ · src/b.ts ✓ · lib/c.ts ✗` marks each path, and past 80 columns it lists only the misses. A turn with no edits in the repo prints `Claude changed no files · no score`. Shell writes don't count yet. An empty bet, more than three paths, an absolute path or one outside the repo gets `/files <path> [path] [path] · up to 3 repo paths`. The result is saved on the turn's bet record, and the record reader returns it as `files`. The confidence bet, the file-count question and `/bet` are unchanged. With no bet, nothing is printed.

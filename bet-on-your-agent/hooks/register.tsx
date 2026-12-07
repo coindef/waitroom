@@ -67,7 +67,17 @@ import {
   undoVerdict,
   VERDICT_CHROME,
 } from './bet'
-import { acceptedLine, changedPaths, CLOSED_LINE, parseFilesBet, revealLine, scoreFilesBet, USAGE } from './files'
+import {
+  acceptedLine,
+  changedPaths,
+  CLOSED_LINE,
+  editLanded,
+  parseFilesBet,
+  DEFAULT_COLUMNS,
+  revealLine,
+  scoreFilesBet,
+  USAGE,
+} from './files'
 
 const PANE = 'bet-on-your-agent'
 const DAILY_CHALLENGE_STORE_KEY = 'dailyChallenges'
@@ -524,7 +534,7 @@ const settleFilesBet = async ($: EngineInterface, bet: OpenBet): Promise<FilesBe
     const edited = bet.edited ?? []
     const root = edited.length === 0 ? undefined : await repoRoot($)
     const result = scoreFilesBet(bet.filesBet, changedPaths(edited, root))
-    $.ui.log(revealLine(result))
+    $.ui.log(revealLine(result, lastColumns ?? DEFAULT_COLUMNS))
 
     return result
   } catch {
@@ -714,6 +724,9 @@ const noteWorktreeFiles = async ($: EngineInterface) => {
   })
 }
 
+/** Last terminal width a render hook saw; used to fit the `/files` reveal. */
+let lastColumns: number | undefined
+
 export const register: Register = (on, options) => {
   const config: Config = { autoOpen: options.autoOpen === true }
 
@@ -793,7 +806,7 @@ export const register: Register = (on, options) => {
   // One hook per tool so `e` narrows to that tool's own input.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) {
+    if (editLanded(ran)) {
       await noteFile($, e.file_path)
       await noteEdit($, e.file_path)
     }
@@ -803,7 +816,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) {
+    if (editLanded(ran)) {
       await noteFile($, e.file_path)
       await noteEdit($, e.file_path)
     }
@@ -813,7 +826,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
     const ran = await next(e)
-    if (!ran.deny && !ran.isError) {
+    if (editLanded(ran)) {
       await noteFile($, e.notebook_path)
       await noteEdit($, e.notebook_path)
     }
@@ -1024,6 +1037,8 @@ export const register: Register = (on, options) => {
    * question at a time, so the digits always mean the obvious thing.
    */
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const cols = e.viewport?.columns
+    if (typeof cols === 'number' && cols > 0) lastColumns = cols
     // A survey of the engine's own owns the band while it is up.
     if (e.props.hasSurvey) return next(e)
 
