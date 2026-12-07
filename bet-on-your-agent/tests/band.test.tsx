@@ -2167,6 +2167,50 @@ test('the daily challenge is offered once a day, scored automatically, and not r
   expect(reply.text).toMatch(/Daily challenge\s+(right today|missed today)/)
 })
 
+test('an API-error turn keeps the confidence and files forecasts, and does not score bonus or the daily challenge', async ($, on) => {
+  const store = flakyStore(on, {})
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'hit the quota', turnId: 'turn-quota-1' })
+
+  const betting = await $.ui.mount({
+    plugin: 'bet-on-your-agent',
+    surface: 'terminal',
+    ...BAND,
+    props: bandProps(true),
+  })
+  await betting.press({ key: 'p80' })
+  await betting.press({ key: 'f1' })
+  await betting.press({ key: 'b<30s' })
+  await betting.press({ key: 'yes' })
+  await betting.unmount()
+
+  await $.turn.complete({
+    turnId: 'turn-quota-1',
+    answer: 'done',
+    durationMs: 0,
+    isAborted: false,
+    reason: 'error',
+  } as never)
+
+  const turn = (store.data.turns as Record<string, unknown>[])[0]
+  expect(turn?.saidConfidence).toBe(0.8)
+  expect(turn?.saidFiles).toBe('1')
+  expect(turn?.saidBonus).toBe('<30s')
+  expect(turn?.bonusDim).toBe('duration')
+  expect(turn !== undefined && 'bonusActual' in turn).toBe(false)
+  expect(store.data.dailyChallenges).toBeUndefined()
+  expect(store.logged.some(line => line.includes('bonusActual') || /bonus (hit|miss)/i.test(line))).toBe(false)
+
+  const pane = await $.ui.mount({ plugin: 'bet-on-your-agent', surface: 'terminal', ...PANE })
+  expect(await pane.find({ text: /Bonus: 1\/1 correct/ })).toBeUndefined()
+  expect(await pane.find({ text: /Bonus: 0\/1 correct/ })).toBeUndefined()
+  await pane.unmount()
+
+  const reply = await $.command.run({ command: 'bet-recap' } as never)
+  expect(reply.text).not.toMatch(/Daily challenge\s+(right today|missed today|not taken|skipped today)/)
+  expect(reply.text).toMatch(/Bonus\s+\u2014/)
+})
+
 test('a daily challenge offered but never answered or declined is not re-offered on a later turn the same day', async ($, on) => {
   fullEngine(on)
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })

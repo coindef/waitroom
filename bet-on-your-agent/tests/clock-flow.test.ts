@@ -454,6 +454,47 @@ test('a 0s answered turn still scores: duration is not the error signal', async 
   await finish($, 'turn-1', 0, { reason: 'answer', isAborted: false })
   expect(clockLines()).toEqual(['clock miss · said 59m 59s · took 0s'])
   expect(await lastClockBet(data)).toEqual({ saidMs: 59 * MINUTE + 59 * SECOND, tookMs: 0, hit: false })
+  // Bonus and daily still score on a 0s answered turn, as they did before.
+  const turn = lastTurn(data)
+  expect(turn?.bonusDim).toBe('duration')
+  expect(turn?.bonusActual).toBe('<30s')
+  const challenges = data.dailyChallenges as Record<string, unknown>[]
+  expect(challenges).toHaveLength(1)
+  expect(challenges[0]?.isNotTaken).toBe(true)
+})
+
+test('an API-error or quota turn does not score the bonus question or the daily challenge', async ($, on) => {
+  const { data, clockLines, logged } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await $.command.run({ command: 'files', args: 'src/a.ts', text: '/files src/a.ts' } as never)
+  await finish($, 'turn-1', 0, { reason: 'error', isAborted: false })
+  expect(clockLines()).toEqual([INTERRUPTED_LINE])
+  expect(logged).toContain(NO_EDITS_LINE)
+  const turn = lastTurn(data)
+  expect(turn?.isAborted).toBe(false)
+  expect(turn !== undefined && 'clockBet' in turn).toBe(false)
+  expect(turn?.filesBet).toEqual({ said: ['src/a.ts'], hit: [], isUnscored: true })
+  expect(turn?.saidConfidence).toBeUndefined()
+  expect(turn?.bonusDim).toBe('duration')
+  expect(turn !== undefined && 'bonusActual' in turn).toBe(false)
+  expect(data.dailyChallenges).toBeUndefined()
+})
+
+test('a refusal still scores the bonus question and the daily challenge', async ($, on) => {
+  const { data, clockLines } = engineBottom(on)
+  await start($)
+  await clock($, '59m59s')
+  await begin($, 'turn-1')
+  await finish($, 'turn-1', 0, { reason: 'refusal', isAborted: false })
+  expect(clockLines()).toEqual(['clock miss · said 59m 59s · took 0s'])
+  const turn = lastTurn(data)
+  expect(turn?.bonusDim).toBe('duration')
+  expect(turn?.bonusActual).toBe('<30s')
+  const challenges = data.dailyChallenges as Record<string, unknown>[]
+  expect(challenges).toHaveLength(1)
+  expect(challenges[0]?.isNotTaken).toBe(true)
 })
 
 const runTurnForHookLog = async ($: Engine) => {

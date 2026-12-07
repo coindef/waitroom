@@ -53,6 +53,8 @@ export const INTERRUPTED_LINE = 'turn interrupted · no score'
  * `reason` is `aborted`). An API or quota error ends the turn with
  * `reason` `error` and `isAborted` false, on both 2.1.319 and 2.1.337.
  * Duration is not a signal: a turn that answers in 0s still scores.
+ * The bonus question and the daily challenge use this same check, for
+ * every dimension (duration, files, toolCalls).
  */
 export const isClockVoided = (e: { isAborted?: boolean; reason?: string }): boolean =>
   e.isAborted === true || e.reason === 'error'

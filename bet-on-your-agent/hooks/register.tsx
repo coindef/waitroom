@@ -1031,10 +1031,13 @@ export const register: Register = (on, options) => {
     const files = isThisTurn && !filesUnknown ? bet.files.length : 0
     const ask = isThisTurn ? shortAsk(bet.ask) : ''
     const dim = isThisTurn ? bet.bonusDim : undefined
+    const voided = isClockVoided(e)
     // A files bonus graded against a stand-in zero would be a right or wrong
     // answer the turn never earned. The other dimensions do not use the count.
+    // An interrupt or an API/quota error voids every bonus dimension the same
+    // way it voids /clock: no actual, neither a hit nor a miss.
     const bonusActual =
-      dim !== undefined && !(filesUnknown && dim === 'files')
+      !voided && dim !== undefined && !(filesUnknown && dim === 'files')
         ? bonusBucketOf(dim, dim === 'duration' ? e.durationMs : dim === 'files' ? files : bet.toolCalls)
         : undefined
     const sessionId = await sessionIdOf($)
@@ -1087,7 +1090,7 @@ export const register: Register = (on, options) => {
         // A write that throws leaves the challenge where it is. The turn above
         // is already saved, and the status line below still has to move on.
         const challengeDim = isThisTurn ? bet.dailyChallengeDim : undefined
-        if (challengeDim !== undefined && !e.isAborted) {
+        if (challengeDim !== undefined && !voided) {
           try {
             const challengeToday = localDateKey(await $.clock.now())
             const threshold = challengeThreshold(before, challengeDim)

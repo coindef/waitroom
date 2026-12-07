@@ -590,6 +590,15 @@ test('an aborted turn’s bonus guess is recorded but never scored', async () =>
   expect(found.bonus).toEqual({ right: 0, of: 1 })
 })
 
+test('a bonus guess with no actual, as on an API-error turn, is neither a hit nor a miss', async () => {
+  const found = report([
+    turn({ saidBonus: '<30s', bonusDim: 'duration' }),
+    turn({ saidBonus: '<30s', bonusActual: '>90s', bonusDim: 'duration' }),
+  ])
+
+  expect(found.bonus).toEqual({ right: 0, of: 1 })
+})
+
 test('the rank is Unranked under five scored turns, whatever the brier', async () => {
   expect(rankOf(0.01, 4)).toBe('Unranked')
   expect(rankOf(undefined, 20)).toBe('Unranked')
