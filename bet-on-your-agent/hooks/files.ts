@@ -146,7 +146,7 @@ export const scoreFilesBet = (said: readonly string[], changed: readonly string[
 const WIDE_MARKS = new Set(['●', '✓', '✗', '…'])
 
 /** Terminal columns: wide characters, and the marks as Claude Code draws them. */
-const columnsOf = (text: string): number => {
+export const columnsOf = (text: string): number => {
   let columns = 0
   for (const char of text) columns += WIDE_MARKS.has(char) || (char.codePointAt(0) ?? 0) >= 0x2e80 ? 2 : 1
 
@@ -154,7 +154,7 @@ const columnsOf = (text: string): number => {
 }
 
 /** Cut to `room` columns, the last one an ellipsis. */
-const cutTo = (text: string, room: number): string => {
+export const cutTo = (text: string, room: number): string => {
   let kept = ''
   for (const char of text) {
     if (columnsOf(`${kept}${char}…`) > room) break

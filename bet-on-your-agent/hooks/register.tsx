@@ -6,6 +6,7 @@ import { TURNS_STORE_KEY } from './store-keys'
 
 import type {
   BonusBucket,
+  ClockBet,
   DailyChallengeRecord,
   DailyGuess,
   FileBucket,
@@ -68,6 +69,16 @@ import {
   VERDICT_CHROME,
 } from './bet'
 import {
+  CLOCK_CLOSED_LINE,
+  CLOCK_USAGE,
+  clockAcceptedLine,
+  clockRevealLine,
+  INTERRUPTED_LINE,
+  isClockOpen,
+  parseClockBet,
+  scoreClockBet,
+} from './clock'
+import {
   acceptedLine,
   changedPaths,
   CLOSED_LINE,
@@ -122,6 +133,11 @@ const pendingFilesBet = atom(
   { plugin: 'bet-on-your-agent', key: 'pendingFilesBet' } as const,
   null as string[] | null,
 )
+/** A `/clock` bet placed between turns, in milliseconds, for the next main turn to take up. */
+const pendingClockBet = atom(
+  { plugin: 'bet-on-your-agent', key: 'pendingClockBet' } as const,
+  null as number | null,
+)
 /** When this session began, for the recap card's "this session" when it has no id. */
 const sessionStartedAt = atom(
   { plugin: 'bet-on-your-agent', key: 'sessionStartedAt' } as const,
@@ -167,6 +183,7 @@ const turnStamp = (one: TurnRecord): string =>
     one.filesUnknown === true ? 1 : 0,
     one.sessionId ?? '',
     one.filesBet === undefined ? '' : JSON.stringify(one.filesBet),
+    one.clockBet === undefined ? '' : JSON.stringify(one.clockBet),
   ].join('\u001f')
 
 const sameHistory = (left: readonly TurnRecord[], right: readonly TurnRecord[]): boolean => {
@@ -557,6 +574,47 @@ const placeFilesBet = async ($: EngineInterface, args: unknown): Promise<string>
 }
 
 /**
+ * This turn's `/clock` bet, scored against the time the turn took and
+ * printed. Undefined when there was none, and on an interrupted turn, which
+ * says it scores nothing. Never throws: a turn always ends, and its record is
+ * still written.
+ */
+const settleClockBet = (
+  $: EngineInterface,
+  bet: OpenBet,
+  e: { durationMs: number; isAborted: boolean },
+): ClockBet | undefined => {
+  if (bet.clockSaidMs === undefined) return undefined
+  try {
+    if (e.isAborted) {
+      $.ui.log(INTERRUPTED_LINE)
+
+      return undefined
+    }
+    const result = scoreClockBet(bet.clockSaidMs, e.durationMs)
+    $.ui.log(clockRevealLine(result, lastColumns ?? DEFAULT_COLUMNS))
+
+    return result
+  } catch {
+    return undefined
+  }
+}
+
+/** One `/clock`: the reply, and the bet placed, replaced or left as it was. */
+const placeClockBet = async ($: EngineInterface, args: unknown): Promise<string> => {
+  const isBusy = await read($, busy)
+  const bet = await read($, open)
+  if (isBusy && !isClockOpen(bet.startedAt, await $.clock.now())) return CLOCK_CLOSED_LINE
+  const saidMs = parseClockBet(args)
+  if (saidMs === undefined) return CLOCK_USAGE
+  // Between turns the bet waits for the next one.
+  if (isBusy) await update($, open, now => ({ ...now, clockSaidMs: saidMs }))
+  else await update($, pendingClockBet, () => saidMs)
+
+  return clockAcceptedLine(saidMs)
+}
+
+/**
  * Counts one tool call on the open main turn, whichever tool and whether or
  * not it was denied — the bonus question asks "how many", not "how many that
  * ran". The caller leaves out a call that carries an agentId: that call is a
@@ -750,6 +808,16 @@ export const register: Register = (on, options) => {
     } catch {
       // A refused registration leaves the rest of the start as it was. It is tried again on the next start.
     }
+    try {
+      await $.command.register({
+        name: 'clock',
+        description: 'Bet on how long Claude takes this turn',
+        argumentHint: '<time>',
+        immediate: true,
+      })
+    } catch {
+      // The same: /files and the rest of the start are left as they were.
+    }
     if (config.autoOpen) void $.ui.open({ id: PANE, title: 'Bet on your agent' }).catch(() => undefined)
     // Guarded: session.start fires again on every hot reload while $.state
     // survives it, so an unconditional write would move "this session" to
@@ -766,6 +834,8 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'files' }, async ($, e) => ({ text: await placeFilesBet($, e.args) }))
+
+  on('command.run', { command: 'clock' }, async ($, e) => ({ text: await placeClockBet($, e.args) }))
 
   on('command.run', { command: 'bet' }, async $ => {
     void $.ui.open({ id: PANE, title: 'Bet on your agent' }).catch(() => undefined)
@@ -855,6 +925,8 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
+    // Where `/clock`'s first 20s count from.
+    const startedAt = await $.clock.now()
     // Through a new person's first week a turn asks the core questions alone:
     // will it land, and how many files.
     const isFirstWeek = (await extrasWait($)) > 0
@@ -871,18 +943,22 @@ export const register: Register = (on, options) => {
       !isFirstWeek && dailyLog !== undefined && challengeFor(dailyLog, today) === undefined
         ? dailyChallengeDimFor(today)
         : undefined
-    // A `/files` bet placed between turns is this turn's.
+    // A `/files` or `/clock` bet placed between turns is this turn's.
     const waitingFiles = await read($, pendingFilesBet)
     if (waitingFiles !== null) await update($, pendingFilesBet, () => null)
+    const waitingClock = await read($, pendingClockBet)
+    if (waitingClock !== null) await update($, pendingClockBet, () => null)
     // The betting window opens here and closes when the turn lands.
     await update($, open, () => ({
       turnId: e.turnId,
       ask: e.text,
       files: [],
       toolCalls: 0,
+      startedAt,
       ...(dim === undefined ? {} : { bonusDim: dim }),
       ...(dailyDim === undefined ? {} : { dailyChallengeDim: dailyDim }),
       ...(waitingFiles === null ? {} : { filesBet: waitingFiles }),
+      ...(waitingClock === null ? {} : { clockSaidMs: waitingClock }),
     }))
     await update($, busy, () => true)
     // A new turn's own questions take over the band; the last verdict is
@@ -924,6 +1000,7 @@ export const register: Register = (on, options) => {
         : undefined
     const sessionId = await sessionIdOf($)
     const filesBet = isThisTurn ? await settleFilesBet($, bet) : undefined
+    const clockBet = isThisTurn ? settleClockBet($, bet, e) : undefined
     const record: TurnRecord = {
       turnId: e.turnId,
       at: await $.clock.now(),
@@ -943,6 +1020,7 @@ export const register: Register = (on, options) => {
       ...(isThisTurn && bet.saidBonus !== undefined ? { saidBonus: bet.saidBonus } : {}),
       ...(bonusActual === undefined ? {} : { bonusActual }),
       ...(filesBet === undefined ? {} : { filesBet }),
+      ...(clockBet === undefined ? {} : { clockBet }),
     }
     const before = await loadTurns($)
     // A failed read is not an empty history. Skip this turn's record — and

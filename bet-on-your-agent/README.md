@@ -246,6 +246,42 @@ The result is saved with the turn in the same bet history. The confidence
 score, the file-count question and `/bet` don't change. It reads paths
 locally and makes no network call.
 
+## Bet on the clock
+
+`/clock` bets on how long Claude will take this turn. Give one time, in
+seconds, minutes, or minutes and seconds, from 5s to 60m. The command runs
+mid-turn and doesn't interrupt Claude:
+
+```
+/clock 2m
+clock set · 2m · revealed when Claude stops
+```
+
+Bets count only in the first 20 seconds of the turn. Until then, a new
+`/clock` replaces the old bet. After that, `/clock` replies `bets closed · 20s
+into the turn`. A `/clock` typed between turns is the bet for the next turn.
+
+When the turn stops, one line scores the bet against how long the turn took,
+the same measure as Claude Code's own `✻ Cogitated for …` line:
+
+```
+clock hit · said 2m · took 1m 41s
+```
+
+A hit is within 25% of the time the turn took, or within 10 seconds when that
+is wider: a 2m turn is a hit for anything from 1m 30s to 2m 30s, and a 20s turn
+for anything from 10s to 30s. Times are whole seconds, as in `45s`, `1m 41s`
+or `12m`. If you interrupt the turn, the line is `turn interrupted · no score`
+and the bet isn't scored. With no bet, nothing is printed.
+
+Anything else, such as `1m 30s` with a space, `1.5m` or a bare `90`, gets
+`/clock <time> · like 45s, 2m or 1m30s · 5s to 60m`, and any bet already
+placed stays.
+
+The result is saved with the turn in the same bet history. The confidence
+score, the file-count question, the duration bonus question and `/bet` don't
+change.
+
 ## Commands
 
 | Command | What it does |
@@ -253,6 +289,7 @@ locally and makes no network call.
 | `/bet` | Prints your record and opens the pane |
 | `/bet-recap` | A shareable, plain-text recap card for this session, sized to fit the terminal it is printed in; in your first week, also where the badges and extras are |
 | `/files <path> [path] [path]` | Bets on which files Claude changes this turn, revealed when it stops. Runs mid-turn |
+| `/clock <time>` | Bets on how long Claude takes this turn, revealed when it stops. Runs mid-turn |
 
 ## Settings
 
@@ -296,7 +333,7 @@ you fix or delete that file by hand. Installed from GitHub
 
 ```
 claude plugin validate .     # manifest and hooks, as the engine reads them
-claude plugin test .         # 248 tests
+claude plugin test .         # 301 tests
 ```
 
 The scoring lives in `hooks/bet.ts` with no engine dependency and is tested
@@ -305,6 +342,8 @@ state contract. `tests/band.test.tsx` drives the whole loop through the engine:
 place a bet while a turn runs, land the turn, answer the verdict, and read the
 call back out of the record. bet-files' rules live in `hooks/files.ts`, tested
 in `tests/files.test.ts`, and `tests/files-flow.test.ts` runs `/files` through
+the engine. bet-clock's rules live in `hooks/clock.ts`, tested in
+`tests/clock.test.ts`, and `tests/clock-flow.test.ts` runs `/clock` through
 the engine.
 
 ## The first minute

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### bet-on-your-agent 0.8.0
+
+- **Bet on how long Claude takes this turn (bet-clock).** `/clock <time>` takes one time, such as `45s`, `2m` or `1m30s`, from 5s to 60m, and doesn't interrupt the turn. It replies `clock set · 2m · revealed when Claude stops`. Bets count only in the first 20 seconds of the turn, and a new `/clock` in that time replaces the bet. After that, `/clock` replies `bets closed · 20s into the turn`. A `/clock` typed between turns is the bet for the next turn. When the turn stops, one line such as `clock hit · said 2m · took 1m 41s` or `clock miss · said 2m · took 4m 12s` scores the bet against how long the turn took, the same measure as Claude Code's `✻ Cogitated for …` line. A hit is within 25% of that time, or within 10 seconds when that is wider. An interrupted turn prints `turn interrupted · no score` and keeps no score. Anything else gets `/clock <time> · like 45s, 2m or 1m30s · 5s to 60m`. The result is saved on the turn's bet record, and the record reader returns it as `clock`. With no bet, nothing is printed. The confidence bet, the file-count question, `/files`, `/bet`, the duration bonus question and the daily challenge are unchanged.
+- **A failed edit stays out of the turn's file count, and a test now holds that.** A new test runs a denied edit, one denied with an empty reason, and one that reports an error through each of Edit, Write and NotebookEdit. It fails if any of them is counted, which is what happens if the count is taken outside the check that the edit landed.
+- **`tsc` and `claude plugin validate` are clean on Claude Code 2.1.337.** There `$.store.get` also has a versioned form, so the record reader's type no longer matched the test doubles that stand in for the store: 13 type errors, which `validate` listed as warnings. The reader now asks only for the plain `get(key)` it calls. No change to what it reads.
+
 ### bet-on-your-agent 0.7.1
 
 - **A failed edit is not a changed file for `/files`.** An Edit, Write or NotebookEdit that reports an error, or that a hook denies, even with an empty reason, no longer counts toward `files hit N/M` and no longer closes bets. Before, a deny with an empty reason counted. A new test fails if the error check is removed.

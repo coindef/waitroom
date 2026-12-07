@@ -293,6 +293,59 @@ test('a turn with a /files bet reads back its files entry, as a copy', async () 
   expectReportNumbers(view, records)
 })
 
+test('a turn with a /clock bet reads back its clock entry, as a copy', async () => {
+  const clockBet = { saidMs: 120_000, tookMs: 101_000, hit: true }
+  const records = [
+    turn(),
+    turn({ clockBet }),
+    turn({ clockBet: { saidMs: 5_000, tookMs: 252_000, hit: false } }),
+    turn({ clockBet: { saidMs: 3_600_000, tookMs: 0, hit: false } }),
+  ]
+  const view = betRecordOf(records)
+
+  expect(view.calls[0]?.clock).toBeUndefined()
+  expect(view.calls[0] !== undefined && 'clock' in view.calls[0]).toBe(false)
+  expect(view.calls[1]?.clock).toStrictEqual(clockBet)
+  expect(view.calls[2]?.clock).toStrictEqual({ saidMs: 5_000, tookMs: 252_000, hit: false })
+  expect(view.calls[3]?.clock).toStrictEqual({ saidMs: 3_600_000, tookMs: 0, hit: false })
+  const handedBack = view.calls[1]?.clock
+  if (handedBack !== undefined) handedBack.hit = false
+  expect(clockBet.hit).toBe(true)
+  expect(records[1]?.clockBet).toStrictEqual({ saidMs: 120_000, tookMs: 101_000, hit: true })
+  // Out of the store it reads the same, and the calibration does not move for it.
+  expect(await readBetRecord(storeOf({ turns: records }).$)).toStrictEqual(betRecordOf(records))
+  expectReportNumbers(view, records)
+})
+
+test('a clock entry that is not a bet is left off its call, and the turn still reads', async () => {
+  const bad = [
+    null,
+    120_000,
+    '2m',
+    [120_000, 101_000, true],
+    {},
+    { saidMs: 120_000, tookMs: 101_000 },
+    { saidMs: 120_000, hit: true },
+    { tookMs: 101_000, hit: true },
+    { saidMs: '2m', tookMs: 101_000, hit: true },
+    { saidMs: 120_000, tookMs: '1m 41s', hit: true },
+    { saidMs: 120_000, tookMs: 101_000, hit: 'yes' },
+    { saidMs: 120_000, tookMs: 101_000, hit: 1 },
+    { saidMs: 0, tookMs: 101_000, hit: false },
+    { saidMs: 4_999, tookMs: 101_000, hit: false },
+    { saidMs: 3_600_001, tookMs: 101_000, hit: false },
+    { saidMs: Number.NaN, tookMs: 101_000, hit: false },
+    { saidMs: 120_000, tookMs: -1, hit: false },
+    { saidMs: 120_000, tookMs: Number.POSITIVE_INFINITY, hit: false },
+    { saidMs: 120_000, tookMs: null, hit: false },
+  ]
+  const view = betRecordOf(bad.map(clockBet => turn({ clockBet } as never)))
+
+  expect(view.calls).toHaveLength(bad.length)
+  expect(view.calls.every(call => call.clock === undefined)).toBe(true)
+  expect(view.recorded).toBe(bad.length)
+})
+
 test('a files entry that is not a bet is left off its call, and the turn still reads', async () => {
   const bad = [
     null,
