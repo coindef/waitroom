@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### bet-on-your-agent 0.8.1
+
+- **The `/clock` hit or miss is scored on the same whole seconds the Stop line shows.** The time the turn took is rounded to the nearest second once, and that number is used for both the verdict and the display. A turn of 34999ms that shows `took 35s` against `said 45s` is a hit, because they are 10 seconds apart, which is the floor. Before, that case was scored in milliseconds and called a miss. A new test covers rounding at x.499s and x.5s against the 25% band and the 10s floor.
+- **`/clock 1m30s` only takes minutes then 1s to 59s.** `2m60s`, `0m5s` and `2m0s` now get the usage line; write `3m`, `5s` or `2m` instead. Plain `45s`, `2m`, and the 5s to 60m bounds are unchanged.
+
 ### bet-on-your-agent 0.8.0
 
 - **Bet on how long Claude takes this turn (bet-clock).** `/clock <time>` takes one time, such as `45s`, `2m` or `1m30s`, from 5s to 60m, and doesn't interrupt the turn. It replies `clock set · 2m · revealed when Claude stops`. Bets count only in the first 20 seconds of the turn, and a new `/clock` in that time replaces the bet. After that, `/clock` replies `bets closed · 20s into the turn`. A `/clock` typed between turns is the bet for the next turn. When the turn stops, one line such as `clock hit · said 2m · took 1m 41s` or `clock miss · said 2m · took 4m 12s` scores the bet against how long the turn took, the same measure as Claude Code's `✻ Cogitated for …` line. A hit is within 25% of that time, or within 10 seconds when that is wider. An interrupted turn prints `turn interrupted · no score` and keeps no score. Anything else gets `/clock <time> · like 45s, 2m or 1m30s · 5s to 60m`. The result is saved on the turn's bet record, and the record reader returns it as `clock`. With no bet, nothing is printed. The confidence bet, the file-count question, `/files`, `/bet`, the duration bonus question and the daily challenge are unchanged.

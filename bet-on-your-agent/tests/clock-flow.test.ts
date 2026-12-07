@@ -199,7 +199,7 @@ test('an invalid /clock gets the usage line and keeps the bet already placed', a
   await start($)
   await begin($, 'turn-1')
   await clock($, '2m')
-  for (const args of ['', '1m 30s', '45', '0s', '4s', '61m', '3601s', '1.5m', '2m extra']) {
+  for (const args of ['', '1m 30s', '45', '0s', '4s', '61m', '3601s', '1.5m', '2m extra', '2m60s', '1m90s', '2m0s', '0m5s']) {
     expect(await clock($, args)).toBe(CLOCK_USAGE)
   }
   await finish($, 'turn-1', 2 * MINUTE)
@@ -331,6 +331,33 @@ test('a hit at the 10s floor, edge included, and a miss one second past it', asy
     'clock hit · said 26s · took 20s',
     'clock hit · said 5s · took 15s',
     'clock miss · said 5s · took 16s',
+  ])
+})
+
+test('the bet is scored on the seconds the stop line shows, and the record keeps the milliseconds', async ($, on) => {
+  const { data, clockLines } = engineBottom(on)
+  await start($)
+  // Took 34.999s reads 35s, and 45s is 10s off: on the floor. By the milliseconds, 10.001s.
+  await begin($, 'turn-1')
+  await clock($, '45s')
+  await finish($, 'turn-1', 34_999)
+  // Took 19.5s reads 20s, and 30s is 10s off. Took 19.499s reads 19s: 11s off.
+  await begin($, 'turn-2')
+  await clock($, '30s')
+  await finish($, 'turn-2', 19_500)
+  await begin($, 'turn-3')
+  await clock($, '30s')
+  await finish($, 'turn-3', 19_499)
+  expect(clockLines()).toEqual([
+    'clock hit · said 45s · took 35s',
+    'clock hit · said 30s · took 20s',
+    'clock miss · said 30s · took 19s',
+  ])
+  const turns = data.turns as { clockBet?: unknown }[]
+  expect(turns.map(one => one.clockBet)).toEqual([
+    { saidMs: 45 * SECOND, tookMs: 34_999, hit: true },
+    { saidMs: 30 * SECOND, tookMs: 19_500, hit: true },
+    { saidMs: 30 * SECOND, tookMs: 19_499, hit: false },
   ])
 })
 

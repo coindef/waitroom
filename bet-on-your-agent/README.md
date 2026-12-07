@@ -274,7 +274,7 @@ for anything from 10s to 30s. Times are whole seconds, as in `45s`, `1m 41s`
 or `12m`. If you interrupt the turn, the line is `turn interrupted · no score`
 and the bet isn't scored. With no bet, nothing is printed.
 
-Anything else, such as `1m 30s` with a space, `1.5m` or a bare `90`, gets
+Anything else, such as `1m 30s` with a space, `2m60s`, `0m5s`, `2m0s`, `1.5m` or a bare `90`, gets
 `/clock <time> · like 45s, 2m or 1m30s · 5s to 60m`, and any bet already
 placed stays.
 
@@ -333,7 +333,7 @@ you fix or delete that file by hand. Installed from GitHub
 
 ```
 claude plugin validate .     # manifest and hooks, as the engine reads them
-claude plugin test .         # 301 tests
+claude plugin test .         # 312 tests
 ```
 
 The scoring lives in `hooks/bet.ts` with no engine dependency and is tested
